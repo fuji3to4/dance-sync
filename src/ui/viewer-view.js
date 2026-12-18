@@ -1,6 +1,7 @@
 // 振り返り tab: video + skeleton overlay, synced charts, current values, summary, offset/downbeat correction.
-import { loadResult, writeResult, rebuildIndex, landmarkRows } from '../io/results.js';
+import { loadResult, landmarkRows } from '../io/results.js';
 import { recompute } from '../core/recompute.js';
+import { buildMeta, saveRecompute } from './viewer-save.js';
 import { DirSink } from '../io/sinks.js';
 import { createCharts } from './charts.js';
 import { drawSkeleton } from './overlay.js';
@@ -131,11 +132,14 @@ export function mountViewerView(root) {
     state.result = recompute({ ...inp });
     state.lastSummary = state.result.summary;
     const warn = $('viewer-warn');
-    const vname = inp.videoInfo?.file;
+    const vname = inp.meta?.source_file_name;
     warn.hidden = !(videoFile && vname && videoFile.name !== vname);
     if (!warn.hidden) warn.textContent = `選んだ動画（${videoFile.name}）は、この結果の動画（${vname}）と名前が違います`;
     if (video.dataset.url) URL.revokeObjectURL(video.dataset.url);
+    delete video.dataset.url;
+    $('viewer-save-status').textContent = '';
     if (videoFile) { video.dataset.url = URL.createObjectURL(videoFile); video.src = video.dataset.url; }
+    else { video.pause(); video.removeAttribute('src'); video.load(); }
     $('viewer-main').hidden = false;
     $('viewer-offset').value = String(inp.meta?.audio_offset_ms ?? 0);
     charts?.destroy();
@@ -143,7 +147,7 @@ export function mountViewerView(root) {
     renderSummary();
     renderDownbeat();
     refresh();
-    status(`${folder} を開きました`);
+    status(videoFile ? `${folder} を開きました` : `${folder} を開きました。動画を選ぶと再生できます`);
     log('opened', folder);
   }
 
@@ -216,19 +220,10 @@ export function mountViewerView(root) {
     if (!state.inputs) return;
     const saveStatus = $('viewer-save-status');
     try {
-      const off = Number($('viewer-offset').value);
-      const meta = {
-        ...state.inputs.meta,
-        audio_offset_ms: Number.isFinite(off) ? off : 0,
-        downbeat_time: state.pendingDownbeat !== undefined ? state.pendingDownbeat : (state.inputs.meta?.downbeat_time ?? null),
-      };
-      const { dance, audio, settings, videoInfo, versions } = state.inputs;
-      const result = recompute({ dance, audio, meta, settings, videoInfo, versions });
-      // landmarks_raw.csv is unchanged by recompute, so it is not rewritten.
-      await writeResult(state.sink, state.folder, { result, dance, audio, meta });
-      if (typeof state.sink.flush === 'function') await state.sink.flush(`${state.folder}.zip`);
-      else await rebuildIndex(state.sink);
-      state.inputs = { ...state.inputs, meta };
+      const meta = buildMeta(state.inputs.meta, { offsetMs: $('viewer-offset').value, stagedDownbeat: state.pendingDownbeat });
+      const { result, inputs } = await saveRecompute(state.sink, state.folder, state.inputs, meta);
+      $('viewer-offset').value = String(meta.audio_offset_ms);
+      state.inputs = inputs;
       state.pendingDownbeat = undefined;
       state.result = result;
       state.lastSummary = result.summary;
