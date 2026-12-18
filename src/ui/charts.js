@@ -9,7 +9,7 @@ const LABEL_MAX_SPAN = 20; // draw hit offset text only when the visible window 
 const KEY_HTML = `
 <div class="chart-key" style="font-size:12px;color:#444;margin:4px 0">
   <div class="chart-key-row" style="display:flex;flex-wrap:wrap;gap:16px;align-items:center">
-    <span><i style="display:inline-block;width:0;height:14px;border-left:1px solid rgba(0,0,0,0.18);vertical-align:middle;margin-right:6px"></i>拍</span>
+    <span><i style="display:inline-block;width:0;height:14px;border-left:1px solid rgba(0,0,0,0.3);vertical-align:middle;margin-right:6px"></i>拍</span>
     <span><i style="display:inline-block;width:0;height:14px;border-left:2px solid rgba(0,0,0,0.55);vertical-align:middle;margin-right:6px"></i>小節の1拍目</span>
     <span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#1f1f1f;border:2px solid #fff;box-shadow:0 0 0 1px #888;vertical-align:middle;margin-right:6px"></i>キメ（動きが止まった瞬間）</span>
     <span><i style="display:inline-block;width:0;height:14px;border-left:2px solid #d02020;vertical-align:middle;margin-right:6px"></i>再生位置</span>
@@ -77,13 +77,14 @@ export function createCharts(el, data, { onSeek = () => {} } = {}) {
         ctx.beginPath(); ctx.moveTo(x, bbox.top); ctx.lineTo(x, bbox.top + bbox.height); ctx.stroke();
       };
       for (const b of beatLines(cur.beats)) {
-        vline(b.t, b.bar ? 'rgba(0,0,0,0.55)' : 'rgba(0,0,0,0.18)', b.bar ? 2 : 1);
+        vline(b.t, b.bar ? 'rgba(0,0,0,0.55)' : 'rgba(0,0,0,0.3)', b.bar ? 2 : 1);
       }
       if (withHits) {
         const span = u.scales.x.max - u.scales.x.min;
         const labels = span <= LABEL_MAX_SPAN;
         ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
         ctx.font = `${11 * dpr}px sans-serif`;
+        let lastLabelRight = -Infinity;
         for (const h of cur.hits) {
           const v = valueAt(cols.t, cols.speed, h.t);
           if (v == null) continue;
@@ -94,7 +95,14 @@ export function createCharts(el, data, { onSeek = () => {} } = {}) {
           ctx.fillStyle = '#1f1f1f'; ctx.fill();
           if (labels) {
             const s = offsetLabel(h.offset_ms);
-            if (s) { ctx.fillStyle = '#444'; ctx.fillText(s, x, y - 8 * dpr); }
+            if (s) {
+              // Skip a label that would collide with the previous one (dense hits); the dot stays.
+              const w = ctx.measureText(s).width;
+              if (x - w / 2 >= lastLabelRight + 4 * dpr) {
+                ctx.fillStyle = '#444'; ctx.fillText(s, x, y - 8 * dpr);
+                lastLabelRight = x + w / 2;
+              }
+            }
           }
         }
       }
@@ -112,7 +120,7 @@ export function createCharts(el, data, { onSeek = () => {} } = {}) {
     const u = new uPlot({
       width: Math.max(200, el.clientWidth || 600), height: 170, title,
       scales: { x: { time: false, min: lo, max: hi } },
-      series: [{}, ...series],
+      series: [{ label: '時刻', value: (u, v) => (v == null ? '--' : `${v.toFixed(2)} 秒`) }, ...series],
       axes: [{ label: '時間（秒）' }, { label: yLabel, size: 60 }],
       cursor: { sync: { key: key.key }, drag: { x: false, y: false } },
       legend: { show: legend },
