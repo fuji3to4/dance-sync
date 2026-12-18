@@ -36,6 +36,16 @@ npm test            # 単体テスト（node --test）
 - 処理中はブラウザのタブを前面に表示したままにしてください（背景タブは処理が間引かれたり止まったりします）。
 - PC がスリープしないよう、電源設定でスリープを無効にしてください。3 分の動画 1 本で 5〜10 分程度かかります（PC 次第）。数十本は一晩放置するイメージです。
 
+## GitHub Pages で使う
+
+ローカルサーバーを立てなくても、GitHub Pages に公開したものをそのまま使えます。
+
+- URL: `https://<ユーザー名>.github.io/dance-sync/`（プロジェクトサイト。サブパス配下で動くよう、アセットは相対 URL で読み込みます）
+- 動画・音声はブラウザの中だけで処理され、サーバーへアップロードされません（Pages は静的ファイルを配るだけです）。
+- デスクトップ版の Chrome または Edge が必要です（WebCodecs、File System Access API を使うため）。
+- 初回の分析時に骨格モデルをダウンロードします（heavy は約 30 MB、full / lite はそれより小さい）。2 回目以降はブラウザのキャッシュが効きます。
+- デプロイ: `main` へ push すると GitHub Actions（`.github/workflows/pages.yml`）がテスト → モデル取得 → `npm run build:pages`（`_site/` を生成）→ 公開まで自動で行います。リポジトリの Settings → Pages で Source を「GitHub Actions」にしてください。手動実行（workflow_dispatch）もできます。
+
 ## 撮影のコツ
 
 - カメラは固定し、全身（頭から足首まで）が常に画面内に入るようにします。

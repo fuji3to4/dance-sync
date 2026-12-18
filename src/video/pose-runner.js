@@ -1,7 +1,9 @@
-// MediaPipe PoseLandmarker in VIDEO mode, served locally (wasm from node_modules, models from /models).
+// MediaPipe PoseLandmarker in VIDEO mode, served locally (wasm from node_modules, models from models/).
 import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
 
-const WASM_BASE = '/node_modules/@mediapipe/tasks-vision/wasm';
+// Resolved against this module so the app works under a sub-path (GitHub Pages project site).
+const WASM_BASE = new URL('../../node_modules/@mediapipe/tasks-vision/wasm', import.meta.url).href;
+const modelUrl = (model) => new URL(`../../models/pose_landmarker_${model}.task`, import.meta.url).href;
 
 const copyLm = (p) => ({ x: p.x, y: p.y, z: p.z, visibility: p.visibility, presence: p.presence });
 const copyWorld = (p) => ({ x: p.x, y: p.y, z: p.z, visibility: p.visibility });
@@ -13,7 +15,7 @@ const copyWorld = (p) => ({ x: p.x, y: p.y, z: p.z, visibility: p.visibility });
 export async function createPoseRunner({ model, delegate }) {
   const fileset = await FilesetResolver.forVisionTasks(WASM_BASE);
   const landmarker = await PoseLandmarker.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: `/models/pose_landmarker_${model}.task`, delegate },
+    baseOptions: { modelAssetPath: modelUrl(model), delegate },
     runningMode: 'VIDEO',
     numPoses: 3,
   });
