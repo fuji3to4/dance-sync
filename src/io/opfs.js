@@ -1,5 +1,36 @@
 // Origin Private File System (navigator.storage) helpers. Results live in RESULTS_DIR under the OPFS root.
+import { DirSink } from './sinks.js';
+
 export const RESULTS_DIR = 'dance-sync-results';
+
+let worker = null;
+let nextId = 0;
+const pending = new Map();
+/** Write `text` to OPFS path RESULTS_DIR/dirParts/name in a worker (createSyncAccessHandle). */
+function workerWrite(dirParts, name, text) {
+  if (!worker) {
+    worker = new Worker(new URL('./opfs-writer.worker.js', import.meta.url), { type: 'module' });
+    worker.onmessage = (e) => {
+      const p = pending.get(e.data.id);
+      pending.delete(e.data.id);
+      if (p) (e.data.ok ? p.resolve() : p.reject(new Error(e.data.error)));
+    };
+    worker.onerror = (e) => {
+      for (const p of pending.values()) p.reject(new Error(`OPFS worker: ${e.message || 'error'}`));
+      pending.clear();
+    };
+  }
+  const id = ++nextId;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    worker.postMessage({ id, path: [RESULTS_DIR, ...dirParts, name].join('/'), text });
+  });
+}
+
+/** DirSink over the OPFS results dir; falls back to worker writes where createWritable is missing. */
+export function resultsSink(dir) {
+  return new DirSink(dir, { writeFallback: workerWrite });
+}
 
 const defaultStorage = () => (typeof navigator !== 'undefined' ? navigator.storage : undefined) ?? {};
 

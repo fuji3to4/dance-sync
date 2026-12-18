@@ -1,6 +1,7 @@
 // 振り返り tab: list of results saved in the browser (OPFS), with 開く / ZIPで書き出し / 削除 per result.
 import { listResults, deleteResult, zipResults, downloadBlob } from '../io/store.js';
 import { formatBytes } from '../core/storage-policy.js';
+import { resultsSink } from '../io/opfs.js';
 import { CHANGED_EVENT, notifyStorageChanged, recordExport } from './storage-panel.js';
 
 const fmtDate = (ms) => {
@@ -71,7 +72,7 @@ export function mountResultsList(root, { getResultsDir, onOpen, onDeleted = () =
         recordExport();
       } else if (action === 'delete') {
         if (!confirm(`「${folder}」を削除しますか？（元に戻せません）`)) return;
-        await deleteResult(dir, folder);
+        await deleteResult(dir, folder, resultsSink(dir));
         status(`${folder} を削除しました`);
         onDeleted(folder);
         notifyStorageChanged();

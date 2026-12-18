@@ -43,10 +43,10 @@ export async function listResults(dir) {
   return out.sort((a, b) => b.modified - a.modified || (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0));
 }
 
-/** Remove a result folder and rebuild all_videos_summary.csv. Throws if the folder does not exist. */
-export async function deleteResult(dir, folder) {
+/** Remove a result folder and rebuild all_videos_summary.csv (written through `sink`). Throws if the folder does not exist. */
+export async function deleteResult(dir, folder, sink = new DirSink(dir)) {
   await dir.removeEntry(folder, { recursive: true });
-  await rebuildIndex(new DirSink(dir));
+  await rebuildIndex(sink);
 }
 
 /** all_videos_summary.csv bytes as stored (BOM included), or null. */

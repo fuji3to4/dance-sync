@@ -2,6 +2,7 @@
 import { analyzeVideo } from '../pipeline/analyze-video.js';
 import { loadEssentia } from '../audio/essentia-loader.js';
 import { DirSink, ZipSink } from '../io/sinks.js';
+import { resultsSink } from '../io/opfs.js';
 import { writeResult, hasResult, rebuildIndex } from '../io/results.js';
 import { sanitizeName, uniqueName } from '../core/naming.js';
 import { DEFAULTS } from '../core/config.js';
@@ -72,7 +73,7 @@ export function mountBatchView(root, { onResult = () => {}, getResultsDir = asyn
   $('batch-pick-dir').hidden = !window.showDirectoryPicker;
   const ready = getResultsDir().then((dir) => {
     if (dir) {
-      browserSink = new DirSink(dir);
+      browserSink = resultsSink(dir);
       if (!sink) setSink(browserSink, BROWSER_LABEL);
     } else if (!sink) {
       $('batch-banner').hidden = false;

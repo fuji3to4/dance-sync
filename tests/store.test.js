@@ -112,3 +112,27 @@ test('ensurePersisted asks only when not yet persisted; storageStatus reports us
   assert.deepEqual(await storageStatus(mk(true)), { persisted: true, usage: 10, quota: 100 });
   assert.deepEqual(await storageStatus({}), { persisted: null, usage: null, quota: null });
 });
+
+test('DirSink uses writeFallback when createWritable is missing (Safari < 26), and errors clearly without one', async () => {
+  const dir = new FakeDir();
+  const noWritable = async function (name, opts) {
+    const fh = await FakeDir.prototype.getFileHandle.call(this, name, opts);
+    return { kind: 'file', name, getFile: () => fh.getFile() };
+  };
+  const calls = [];
+  const sub = await dir.getDirectoryHandle('a', { create: true });
+  sub.getFileHandle = noWritable;
+  const sink = new DirSink(dir, { writeFallback: async (parts, name, text) => { calls.push([parts, name, text]); } });
+  await sink.writeText('a/x.csv', 'hello');
+  assert.deepEqual(calls, [[['a'], 'x.csv', 'hello']]);
+  await assert.rejects(new DirSink(dir).writeText('a/y.csv', 'z'), /createWritable/);
+});
+
+test('deleteResult rebuilds the index through the given sink', async () => {
+  const { dir } = await setup();
+  const writes = [];
+  const sink = new DirSink(dir);
+  const spy = { listDirs: () => sink.listDirs(), readText: (p) => sink.readText(p), writeText: async (p, t) => { writes.push(p); await sink.writeText(p, t); } };
+  await deleteResult(dir, 'old', spy);
+  assert.deepEqual(writes, [INDEX_FILE]);
+});

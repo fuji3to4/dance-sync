@@ -3,6 +3,7 @@ import { loadResult, landmarkRows } from '../io/results.js';
 import { recompute } from '../core/recompute.js';
 import { buildMeta, saveRecompute } from './viewer-save.js';
 import { DirSink } from '../io/sinks.js';
+import { resultsSink } from '../io/opfs.js';
 import { mountResultsList } from './results-list.js';
 import { notifyStorageChanged } from './storage-panel.js';
 import { createCharts } from './charts.js';
@@ -140,7 +141,7 @@ export function mountViewerView(root, { getResultsDir = async () => null } = {})
     onOpen: async (folder) => {
       try {
         const dir = await getResultsDir();
-        savedSink ??= new DirSink(dir);
+        savedSink ??= resultsSink(dir);
         await open({ sink: savedSink, folder, videoFile: $('viewer-video-input').files[0] });
       } catch (err) { console.error('[viewer]', err); status(`開けませんでした: ${err.message}`); }
     },

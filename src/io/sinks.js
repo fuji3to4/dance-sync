@@ -16,7 +16,12 @@ export class MemorySink {
 }
 
 export class DirSink {
-  constructor(dirHandle) { this.root = dirHandle; }
+  /**
+   * @param {FileSystemDirectoryHandle} dirHandle
+   * @param {{writeFallback?: (dirParts: string[], name: string, text: string) => Promise<void>}} [opts]
+   *   used when the file handle has no createWritable (OPFS on Safari < 26: writes go through a worker).
+   */
+  constructor(dirHandle, { writeFallback = null } = {}) { this.root = dirHandle; this.writeFallback = writeFallback; }
   async #dir(parts, create) {
     let d = this.root;
     for (const p of parts) d = await d.getDirectoryHandle(p, { create });
@@ -27,6 +32,11 @@ export class DirSink {
     const name = parts.pop();
     const dir = await this.#dir(parts, true);
     const fh = await dir.getFileHandle(name, { create: true });
+    if (typeof fh.createWritable !== 'function') {
+      if (!this.writeFallback) throw new Error('このブラウザはファイルの書き込み（createWritable）に対応していません');
+      await this.writeFallback(parts, name, text);
+      return;
+    }
     const w = await fh.createWritable();
     await w.write(text);
     await w.close();
