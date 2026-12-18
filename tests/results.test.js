@@ -15,11 +15,13 @@ function build(title = 'x') {
     body_speed: t.map((_, i) => (i < 5 ? NaN : 1)), motion_energy: rms.slice(), extension: t.map(() => 0.5) };
   const frames = { t: t.slice(), rms, onset: rms.slice(), low: rms.slice(), high: t.map(() => 0), centroid: t.map(() => 0), music_active: t.map(() => 1) };
   for (let i = 0; i < 12; i++) frames[`chroma_${i}`] = t.map(() => 0);
+  for (const i of [100, 101, 300]) { frames.rms[i] = NaN; frames.onset[i] = NaN; frames.low[i] = NaN; }
   const beats = Array.from({ length: 39 }, (_, i) => i * 0.5);
   const hits = beats.slice(2, -2).map((b) => ({ t: b + 0.03, strength: 1 }));
+  hits[3].strength = NaN;
   return {
     dance: { grid, hits, tempo: { t: [0, NaN], body_tempo_bpm: [60, NaN] }, stats: { low_conf_ratio: 0.02, segments: 1 } },
-    audio: { source: 'video', bpm: 120, beatConfidence: 0.8, beats, key: 'C', scale: 'major', keyStrength: 0.5, alignOffset: null, alignR: null, frames },
+    audio: { source: 'video', bpm: 120, beatConfidence: 0.8, beats, key: 'C', scale: 'major', keyStrength: 0.5, alignOffset: 0.12, alignR: 0.6, frames },
     meta: { title, genre: '', dancer: '', self: 'self', take: '1', source: 'self', notes: '', music_file: '', audio_offset_ms: 0, downbeat_time: 1 },
     settings: { ...DEFAULTS, mode: 'exact' }, videoInfo: { width: 1 }, versions: { app: 'x' },
   };
@@ -52,17 +54,25 @@ test('writeResult writes all 9 files', async () => {
   for (const f of FILES) assert.notEqual(await s.readText(`a/${f}`), null, f);
 });
 
-test('loadResult then recompute is byte-identical', async () => {
+test('loadResult then recompute is byte-identical and restores NaN', async () => {
   const s = new MemorySink();
   const r = await write(s, 'a', 'x');
   const loaded = await loadResult(s, 'a');
   assert.equal(loaded.landmarks.length, 2);
+  assert.ok(Number.isNaN(loaded.dance.grid.body_speed[0]));
+  assert.ok(Number.isNaN(loaded.audio.frames.rms[100]));
+  assert.ok(Number.isNaN(loaded.dance.hits[3].strength));
+  assert.ok(Number.isNaN(loaded.dance.tempo.body_tempo_bpm[1]));
+  assert.equal(loaded.audio.alignOffset, 0.12);
+  assert.equal(loaded.audio.alignR, 0.6);
+  const direct = recompute({ ...build('x'), meta: loaded.meta });
   const r2 = recompute(loaded);
   for (const k of ['frames', 'beats', 'hits', 'sections']) {
-    assert.equal(toCSV(r2[k]), toCSV(r[k]), k);
-    assert.equal(await s.readText(`a/${k}.csv`), toCSV(r[k]), k);
+    assert.equal(toCSV(r2[k]), toCSV(direct[k]), k);
+    assert.equal(await s.readText(`a/${k}.csv`), toCSV(r2[k]), k);
   }
-  assert.deepEqual(JSON.parse(JSON.stringify(r2.summary)), JSON.parse(JSON.stringify(r.summary)));
+  assert.ok(r.frames.some((f) => Object.values(f).some((v) => Number.isNaN(v))));
+  assert.equal(await s.readText('a/summary.json'), JSON.stringify(r2.summary, null, 2));
 });
 
 test('rebuildIndex flattens and parses back', async () => {
