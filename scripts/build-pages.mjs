@@ -9,7 +9,7 @@ const NM = 'node_modules';
 /** Files and directories (repo-relative, posix) copied into _site. Directories are copied recursively. */
 export const PAGES_ENTRIES = [
   'index.html', 'styles.css', 'LICENSE', 'README.md',
-  'src', 'dev/smoke.html',
+  'src', 'examples', 'dev/smoke.html',
   `${NM}/mp4box/dist/mp4box.all.mjs`, `${NM}/mp4box/LICENSE`,
   `${NM}/fflate/esm/browser.js`, `${NM}/fflate/LICENSE`,
   `${NM}/uplot/dist/uPlot.esm.js`, `${NM}/uplot/dist/uPlot.min.css`, `${NM}/uplot/LICENSE`,

@@ -20,6 +20,7 @@ const TEMPLATE = `
   </div>
   <div id="batch-drop" class="drop">動画をここにドロップ、または
     <input type="file" id="batch-file-input" accept="video/*" multiple>
+    <button type="button" id="batch-sample">サンプル動画で試す</button>
   </div>
   <fieldset class="settings">
     <label>モード <select id="set-mode">
@@ -89,6 +90,23 @@ export function mountBatchView(root, { onResult = () => {} } = {}) {
     log('queued', rows.length);
   }
   $('batch-file-input').addEventListener('change', (e) => { addFiles([...e.target.files]); e.target.value = ''; });
+  const bannerText = $('batch-banner').textContent;
+  const bannerHidden = $('batch-banner').hidden;
+  $('batch-sample').addEventListener('click', async () => {
+    try {
+      const res = await fetch(new URL('../../examples/demo_dance.mp4', import.meta.url));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const file = new File([await res.blob()], 'demo_dance.mp4', { type: 'video/mp4' });
+      $('batch-banner').textContent = bannerText; $('batch-banner').hidden = bannerHidden;
+      const before = rows.length;
+      addFiles([file]);
+      if (rows.length > before) rows[rows.length - 1].setValue('title', 'サンプル（AI生成）');
+    } catch (e) {
+      console.error('[batch] sample', e);
+      $('batch-banner').textContent = `サンプル動画を読み込めませんでした: ${e && e.message ? e.message : e}`;
+      $('batch-banner').hidden = false;
+    }
+  });
   const drop = $('batch-drop');
   drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
