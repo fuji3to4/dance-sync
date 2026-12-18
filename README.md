@@ -74,7 +74,7 @@ ffmpeg -i in.mov -c:v libx264 -crf 18 -c:a aac out.mp4
    | 出力済みはスキップ | 既定オン。途中で止めても再開できます |
 
 5. 「開始」で順に処理します。「停止」で中断できます。
-6. 完了するごとに `all_videos_summary.csv` が更新されます。
+6. 完了するごとに `all_videos_summary.csv` が更新されます（フォルダ保存のときのみ。ZIP 保存では作られません）。
 
 「出力済みはスキップ」は、出力フォルダ内の既存の結果の `meta.json` にある `source_file_name`（元のファイル名）と `source_file_size`（バイト数）が一致するかで判定します。ZIP 保存のフォールバック時は既存の結果を読めないため、スキップできません。
 
@@ -155,7 +155,7 @@ CSV は UTF-8（BOM 付き、Excel で文字化けしません）、1 行目が�
 | `offset_ms` | 拍からのずれ [ms] |
 | `phase` | 拍内の位相（0〜1） |
 | `bar`, `beat_in_bar` | 最寄りの拍の小節・拍番号 |
-| `excluded` | 低信頼度または音楽が鳴っていない区間のキメなら 1 |
+| `excluded` | 低信頼度または音楽が鳴っていない区間のキメ、またはグリッドの外のキメなら 1 |
 
 ### `sections.csv`（16 拍区間ごと）
 
@@ -215,13 +215,13 @@ CSV は UTF-8（BOM 付き、Excel で文字化けしません）、1 行目が�
 | `hit_phase_R` | キメの拍内位相の平均ベクトル長（0〜1。1 に近いほど拍内の同じ位置に揃う） |
 | `hit_phase_mean_deg` | 平均位相 [度]（正 = 拍より遅い = 後ノリ、負 = 前ノリ） |
 | `tempo_ratio` | 体のテンポ ÷ 曲の BPM |
-| `tempo_ratio_nearest` | `tempo_ratio` に最も近い比（0.25, 0.5, 1, 2, 4 のいずれか） |
+| `tempo_ratio_nearest` | `tempo_ratio` に最も近い比（0.25, 0.5, 1, 2, 4 のいずれか。対数距離で最も近いもの） |
 | `tempo_ratio_dev` | `tempo_ratio / tempo_ratio_nearest − 1`（最寄りの整数比からの相対ずれ） |
 | `xcorr_energy_rms_r`, `xcorr_energy_onset_r`, `xcorr_energy_low_r` | `motion_energy` と `rms` / `onset` / `low` の相互相関（±0.5 秒）の最大値 |
 | `xcorr_energy_rms_lag_ms`, `xcorr_energy_onset_lag_ms`, `xcorr_energy_low_lag_ms` | そのときの遅れ [ms]（正 = 動きが音楽より遅れる） |
 | `section_energy_rms_corr` | 区間ごとの平均 `motion_energy` と平均 `rms` の相関（盛り上がりの一致） |
 
-キメと拍のずれは、拍の外側にはみ出したキメ（最初の拍より半拍以上前、または最後の拍より半拍以上後）では計算できないので NaN になり、ずれの統計から除外されます。設定 `hit_include_half_beats`（既定オフ）で半拍も拍の候補にできます。
+キメと拍のずれは、拍の外側にはみ出したキメ（最初の拍より最初の拍間隔の半分を超えて前、または最後の拍より最後の拍間隔の半分を超えて後）では計算できないので NaN になり（拍が 2 つ未満のときはすべてのずれが NaN）、ずれの統計から除外されます。設定 `hit_include_half_beats`（既定オフ）で半拍も拍の候補にできます。
 
 ### 音声の位置合わせ（音楽ファイルを紐づけたとき）
 
@@ -242,8 +242,9 @@ CSV は UTF-8（BOM 付き、Excel で文字化けしません）、1 行目が�
 
 ### 低信頼度と欠損の扱い
 
-- 主要関節（左右の肩・腰）の visibility が 0.5 未満、または人物未検出のフレームは低信頼度（`low_conf = 1`）です。カット切替やカメラ移動の疑い（腰中心の速さが 15 胴/秒を超える飛び）は区間の切れ目として扱います。
-- 低信頼度フレームの値は空欄（NaN）で、0.2 秒以下の短い欠けだけ線形補間します。それより長い欠けは指標の計算から除外します。
+- 主要関節（左右の肩・腰）の visibility が 0.5 未満、または人物未検出の生フレームは、有効フレームから外すだけです（この時点では `low_conf` ではありません）。残った有効フレームから各列を 30 Hz グリッドへ補間し（隙間が 2 グリッド間隔を超える所は欠け）、0.2 秒以下の短い欠けだけ線形補間で埋めます。
+- 埋めた後でも、対象 10 関節のどれかの値が欠けているグリッド点が `low_conf = 1` です。その値は空欄（NaN）で、指標の計算から除外します。
+- カット切替やカメラ移動の疑い（腰中心の速さが 15 胴/秒を超える飛び）は区間の切れ目として扱います。
 - `excluded` が 1 のフレーム（`low_conf` または音楽が鳴っていない）は、拍ごと・区間ごとの平均や相関、キメの統計に入りません。割合は `summary.json` の `dance.low_conf_ratio` と `dance.excluded_ratio` に記録されます。
 
 ## 再現性
@@ -252,7 +253,7 @@ CSV は UTF-8（BOM 付き、Excel で文字化けしません）、1 行目が�
 - GPU ではごくわずかに数値が揺れることがあります。厳密な再現が必要なら CPU を選んでください。
 - 「高速プレビュー」は再現しません。
 - 設定とライブラリのバージョンは `summary.json` の `settings` / `versions` に記録されます。
-- 動作確認: `npm run serve` の状態で `http://localhost:8000/dev/smoke.html` を開き、動画を選んで「Run twice」を押すと、exact モード・lite・CPU で 2 回処理して CSV の SHA-256 を比較し、`IDENTICAL` / `DIFFERENT` と表示します。同じページに `audio_timing` も出ます（下記）。
+- 動作確認: `npm run serve` の状態で `http://localhost:8000/dev/smoke.html` を開き、動画を選んで「Run twice」を押すと、exact モード・lite・CPU で 2 回処理して CSV の SHA-256 を比較し、`IDENTICAL` / `DIFFERENT` と表示します。同じページに `audio_timing` も出ます（下記）。最終コードで Chrome 上で再実行し、`IDENTICAL` を確認済みです。`landmarks_raw.csv` のハッシュも、数時間前の実行（同じ PC）と一致しました。
 
 ### デバッグ用
 
