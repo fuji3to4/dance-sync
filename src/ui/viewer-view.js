@@ -3,12 +3,13 @@ import { loadResult, landmarkRows } from '../io/results.js';
 import { recompute } from '../core/recompute.js';
 import { buildMeta, saveRecompute } from './viewer-save.js';
 import { DirSink } from '../io/sinks.js';
+import { mountResultsList } from './results-list.js';
+import { notifyStorageChanged } from './storage-panel.js';
 import { createCharts } from './charts.js';
 import { drawSkeleton } from './overlay.js';
 import { nearestRow, nearestBeat, barBeatAt, containRect } from './viewer-helpers.js';
 
 const log = (...a) => console.log('[viewer]', ...a);
-const DEBUG_OPFS = new URLSearchParams(location.search).get('opfs') === '1';
 const DASH = '—';
 
 const TEMPLATE = `
@@ -18,11 +19,13 @@ const TEMPLATE = `
     <button type="button" id="viewer-open-folder">フォルダから開く</button>
     <span id="viewer-status"></span>
   </div>
+  <div class="bar"><label>動画 <input type="file" id="viewer-video-input" accept="video/*"></label>
+    <small>動画を選んでから「開く」を押すと再生できます（動画はブラウザ内には保存されません）</small></div>
   <div id="viewer-folder-ui" class="bar" hidden>
     <select id="viewer-folder-select"></select>
-    <label>動画 <input type="file" id="viewer-video-input" accept="video/*"></label>
     <button type="button" id="viewer-open-go">開く</button>
   </div>
+  <details id="viewer-saved" class="viewer-saved" open><summary>ブラウザ内に保存した結果</summary><div id="viewer-saved-root"></div></details>
   <p id="viewer-warn" class="viewer-warn" hidden></p>
   <div id="viewer-main" hidden>
     <div class="viewer-top">
@@ -68,7 +71,11 @@ function addRow(table, key, value, attrs = {}) {
   return td;
 }
 
-export function mountViewerView(root) {
+/**
+ * @param {HTMLElement} root
+ * @param {{getResultsDir?: () => Promise<FileSystemDirectoryHandle|null>}} [opts]
+ */
+export function mountViewerView(root, { getResultsDir = async () => null } = {}) {
   root.innerHTML = TEMPLATE;
   const $ = (id) => root.querySelector(`#${id}`);
   const video = $('viewer-video');
@@ -78,7 +85,7 @@ export function mountViewerView(root) {
   let charts = null;
   let lastPayload = null;
   let rootHandle = null;
-  if (DEBUG_OPFS) window.__danceSyncViewer = { state };
+  window.__danceSyncViewer = { state };
 
   const status = (t) => { $('viewer-status').textContent = t; };
 
@@ -104,9 +111,8 @@ export function mountViewerView(root) {
 
   $('viewer-open-folder').addEventListener('click', async () => {
     try {
-      if (DEBUG_OPFS) rootHandle = await navigator.storage.getDirectory();
-      else if (window.showDirectoryPicker) rootHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
-      else { status('このブラウザではフォルダを開けません'); return; }
+      if (window.showDirectoryPicker) rootHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+      else { status('このブラウザではフォルダを開けません（ブラウザ内に保存した結果は下の一覧から開けます）'); return; }
       const sink = new DirSink(rootHandle);
       const sel = $('viewer-folder-select');
       sel.textContent = '';
@@ -127,6 +133,32 @@ export function mountViewerView(root) {
       console.error('[viewer]', err); status(`開けませんでした: ${err.message}`);
     }
   });
+
+  let savedSink = null;
+  const saved = mountResultsList($('viewer-saved-root'), {
+    getResultsDir, status,
+    onOpen: async (folder) => {
+      try {
+        const dir = await getResultsDir();
+        savedSink ??= new DirSink(dir);
+        await open({ sink: savedSink, folder, videoFile: $('viewer-video-input').files[0] });
+      } catch (err) { console.error('[viewer]', err); status(`開けませんでした: ${err.message}`); }
+    },
+    onDeleted: async (folder) => {
+      const dir = await getResultsDir();
+      const sameRoot = (s) => s instanceof DirSink && s.root === dir;
+      if (state.folder === folder && sameRoot(state.sink)) {
+        Object.assign(state, { sink: null, folder: null, inputs: null, result: null });
+        video.pause();
+        $('viewer-main').hidden = true;
+      }
+      if (lastPayload && lastPayload.folder === folder && sameRoot(lastPayload.payload.sink)) {
+        lastPayload = null;
+        $('viewer-open-last').disabled = true;
+      }
+    },
+  });
+  getResultsDir().then((d) => { if (!d) $('viewer-saved').hidden = true; });
 
   async function open({ sink, folder, videoFile, inputs }) {
     const inp = inputs ?? await loadResult(sink, folder);
@@ -234,9 +266,10 @@ export function mountViewerView(root) {
       renderDownbeat();
       refresh();
       saveStatus.textContent = '保存しました';
+      notifyStorageChanged();
       log('recomputed and saved', state.folder, meta);
     } catch (err) { console.error('[viewer]', err); saveStatus.textContent = `保存できませんでした: ${err.message}`; }
   });
 
-  return { open };
+  return { open, refreshSaved: saved.refresh };
 }

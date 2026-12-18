@@ -1,4 +1,4 @@
-// 分析 tab: queue videos, enter metadata, analyze sequentially into an output folder.
+// 分析 tab: queue videos, enter metadata, analyze sequentially into browser storage (OPFS) or a picked folder.
 import { analyzeVideo } from '../pipeline/analyze-video.js';
 import { loadEssentia } from '../audio/essentia-loader.js';
 import { DirSink, ZipSink } from '../io/sinks.js';
@@ -9,14 +9,18 @@ import { findPreviousResult } from './skip-match.js';
 import { createRow } from './batch-row.js';
 
 const log = (...a) => console.log('[batch]', ...a);
-const DEBUG_OPFS = new URLSearchParams(location.search).get('opfs') === '1';
+// ?opfs=1 / ?debug=1: keep full payloads of this session's results on window.__danceSync.lastResults.
+const DEBUG = ['opfs', 'debug'].some((k) => new URLSearchParams(location.search).get(k) === '1');
+const BROWSER_LABEL = 'ブラウザ内（「振り返り」タブに一覧が出ます）';
 
 const TEMPLATE = `
 <section class="batch">
-  <div id="batch-banner" class="banner" hidden>このブラウザではフォルダ保存ができないため、動画ごとに ZIP をダウンロードします</div>
+  <div id="batch-banner" class="banner" hidden>このブラウザではブラウザ内に保存できないため、動画ごとに ZIP をダウンロードします</div>
   <div class="bar">
-    <button type="button" id="batch-pick-dir">出力フォルダを選ぶ</button>
-    <span id="batch-dir-label">未選択</span>
+    <span>保存先:</span>
+    <span id="batch-dir-label">準備中…</span>
+    <button type="button" id="batch-pick-dir" hidden>保存先をフォルダにする</button>
+    <button type="button" id="batch-use-browser" hidden>ブラウザ内に戻す</button>
   </div>
   <div id="batch-drop" class="drop">動画をここにドロップ、または
     <input type="file" id="batch-file-input" accept="video/*" multiple>
@@ -43,7 +47,11 @@ const TEMPLATE = `
   <div id="batch-rows"></div>
 </section>`;
 
-export function mountBatchView(root, { onResult = () => {} } = {}) {
+/**
+ * @param {HTMLElement} root
+ * @param {{onResult?: Function, getResultsDir?: () => Promise<FileSystemDirectoryHandle|null>}} [opts]
+ */
+export function mountBatchView(root, { onResult = () => {}, getResultsDir = async () => null } = {}) {
   root.innerHTML = TEMPLATE;
   const $ = (id) => root.querySelector(`#${id}`);
   const rows = [];
@@ -51,29 +59,34 @@ export function mountBatchView(root, { onResult = () => {} } = {}) {
   let sink = null;
   let controller = null;
   const lastResults = [];
-  if (DEBUG_OPFS) window.__danceSync = { get sink() { return sink; }, lastResults };
+  let browserSink = null; // DirSink over the OPFS results dir, or null when OPFS is unavailable
+  window.__danceSync = { get sink() { return sink; }, lastResults };
 
-  function setSink(s, label) { sink = s; $('batch-dir-label').textContent = label; log('output', label); }
+  function setSink(s, label) {
+    sink = s;
+    $('batch-dir-label').textContent = label;
+    $('batch-use-browser').hidden = !browserSink || s === browserSink;
+    log('output', label);
+  }
 
-  if (!window.showDirectoryPicker && !DEBUG_OPFS) {
-    $('batch-banner').hidden = false;
-    setSink(new ZipSink(), 'ZIP ダウンロード');
-  }
-  if (DEBUG_OPFS) {
-    navigator.storage.getDirectory().then((h) => setSink(new DirSink(h), '（デバッグ）ブラウザ内ストレージ'));
-  }
+  $('batch-pick-dir').hidden = !window.showDirectoryPicker;
+  const ready = getResultsDir().then((dir) => {
+    if (dir) {
+      browserSink = new DirSink(dir);
+      if (!sink) setSink(browserSink, BROWSER_LABEL);
+    } else if (!sink) {
+      $('batch-banner').hidden = false;
+      setSink(new ZipSink(), 'ZIP ダウンロード');
+    }
+  }).catch((e) => console.error('[batch] storage', e));
 
   $('batch-pick-dir').addEventListener('click', async () => {
-    if (DEBUG_OPFS) {
-      setSink(new DirSink(await navigator.storage.getDirectory()), '（デバッグ）ブラウザ内ストレージ');
-      return;
-    }
-    if (!window.showDirectoryPicker) { setSink(new ZipSink(), 'ZIP ダウンロード'); return; }
     try {
       const h = await window.showDirectoryPicker({ mode: 'readwrite' });
-      setSink(new DirSink(h), h.name);
+      setSink(new DirSink(h), `フォルダ「${h.name}」`);
     } catch (e) { if (e.name !== 'AbortError') console.error('[batch]', e); }
   });
+  $('batch-use-browser').addEventListener('click', () => { if (browserSink) setSink(browserSink, BROWSER_LABEL); });
 
   $('set-mode').addEventListener('change', () => { $('set-mode-note').hidden = $('set-mode').value !== 'preview'; });
 
@@ -139,14 +152,17 @@ export function mountBatchView(root, { onResult = () => {} } = {}) {
   }
 
   async function run() {
+    await ready;
     if (controller) return;
-    if (!sink) { alert('先に出力フォルダを選んでください'); return; }
+    if (!sink) { alert('保存先を準備できませんでした'); return; }
     const queue = rows.filter((r) => !r.done);
     if (!queue.length) return;
     controller = new AbortController();
     const { signal } = controller;
     $('batch-start').disabled = true;
     $('batch-stop').disabled = false;
+    $('batch-pick-dir').disabled = true; // the sink must not change mid-run
+    $('batch-use-browser').disabled = true;
     try {
       await runQueue(queue, signal);
     } catch (e) {
@@ -156,6 +172,8 @@ export function mountBatchView(root, { onResult = () => {} } = {}) {
       controller = null;
       $('batch-start').disabled = false;
       $('batch-stop').disabled = true;
+      $('batch-pick-dir').disabled = false;
+      $('batch-use-browser').disabled = false;
       log('finished');
     }
   }
@@ -218,7 +236,7 @@ export function mountBatchView(root, { onResult = () => {} } = {}) {
         note = `（一覧の更新に失敗: ${e && e.message ? e.message : e}）`;
       }
       row.setStatus(`完了${note}`, 'done');
-      if (DEBUG_OPFS) lastResults.push({ folder: written.folder, payload: written.payload });
+      if (DEBUG) lastResults.push({ folder: written.folder, payload: written.payload });
       log('done', written.folder);
       try { onResult(written.folder, written.payload); } catch (e) { console.error('[batch] onResult', e); }
     }

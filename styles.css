@@ -32,3 +32,12 @@ main { padding: 12px; }
 #viewer-charts { margin-top: 8px; }
 .viewer-summary-box { margin-top: 12px; }
 .viewer-summary-box > summary { cursor: pointer; font-weight: bold; }
+.storage { padding: 6px 12px; background: #fff; border-bottom: 1px solid #ddd; font-size: 0.85em; }
+.storage-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.storage-warn { margin: 6px 0 0; }
+.viewer-saved { margin: 8px 0; }
+.viewer-saved > summary { cursor: pointer; font-weight: bold; }
+.saved-list { border-collapse: collapse; margin-top: 6px; font-size: 0.9em; background: #fff; }
+.saved-list th, .saved-list td { border-bottom: 1px solid #ddd; padding: 3px 8px; text-align: left; }
+.saved-list td:last-child { white-space: nowrap; }
+.saved-list button { margin-right: 4px; }
