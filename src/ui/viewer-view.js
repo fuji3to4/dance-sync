@@ -7,6 +7,7 @@ import { resultsSink } from '../io/opfs.js';
 import { mountResultsList } from './results-list.js';
 import { notifyStorageChanged } from './storage-panel.js';
 import { createCharts } from './charts.js';
+import { createScatter } from './scatter.js';
 import { drawSkeleton } from './overlay.js';
 import { nearestRow, nearestBeat, barBeatAt, containRect } from './viewer-helpers.js';
 
@@ -33,6 +34,7 @@ const TEMPLATE = `
       <div class="viewer-left">
         <div class="viewer-video"><video id="viewer-video" controls playsinline></video><canvas id="viewer-overlay"></canvas></div>
         <div id="viewer-charts"></div>
+        <div id="viewer-scatter"></div>
       </div>
       <div class="viewer-side">
         <h3>現在値</h3><table id="viewer-current"></table>
@@ -84,6 +86,7 @@ export function mountViewerView(root, { getResultsDir = async () => null } = {})
   const ctx = canvas.getContext('2d');
   const state = { sink: null, folder: null, inputs: null, result: null, lastSummary: null, pendingDownbeat: undefined };
   let charts = null;
+  let scatter = null;
   let lastPayload = null;
   let rootHandle = null;
   window.__danceSyncViewer = { state };
@@ -178,7 +181,9 @@ export function mountViewerView(root, { getResultsDir = async () => null } = {})
     $('viewer-main').hidden = false;
     $('viewer-offset').value = String(inp.meta?.audio_offset_ms ?? 0);
     charts?.destroy();
+    scatter?.destroy();
     charts = createCharts($('viewer-charts'), state.result, { onSeek: seek });
+    scatter = createScatter($('viewer-scatter'), state.result, { onSeek: seek });
     renderSummary();
     renderDownbeat();
     refresh();
@@ -263,6 +268,7 @@ export function mountViewerView(root, { getResultsDir = async () => null } = {})
       state.result = result;
       state.lastSummary = result.summary;
       charts.update(result);
+      scatter?.update(result);
       renderSummary();
       renderDownbeat();
       refresh();
