@@ -38,3 +38,39 @@ export function makePoseFrames({ duration, fps, width, height, fn }) {
   }
   return frames;
 }
+
+/** Deterministic PRNG (mulberry32) returning floats in [0,1). */
+export function seededRandom(seed = 1) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Mono click track: kick (60 Hz sine burst, 80 ms) on every beat, hat (white-noise burst,
+ * 20 ms) on the off-beats; optional silence before the first beat. Deterministic noise.
+ */
+export function clickTrack({ bpm, seconds, sr = 44100, leadSilence = 0 }) {
+  const out = new Float32Array(Math.round(seconds * sr));
+  const rnd = seededRandom(7);
+  const beat = 60 / bpm;
+  const kickN = Math.round(0.08 * sr), hatN = Math.round(0.02 * sr);
+  for (let k = 0; ; k++) {
+    const t0 = leadSilence + k * beat;
+    if (t0 >= seconds) break;
+    const s0 = Math.round(t0 * sr);
+    for (let i = 0; i < kickN && s0 + i < out.length; i++) {
+      out[s0 + i] += 0.8 * Math.sin(2 * Math.PI * 60 * i / sr) * Math.exp(-i / (0.03 * sr));
+    }
+    const h0 = Math.round((t0 + beat / 2) * sr);
+    for (let i = 0; i < hatN && h0 + i < out.length; i++) {
+      out[h0 + i] += 0.3 * (rnd() * 2 - 1) * (1 - i / hatN);
+    }
+  }
+  return out;
+}
