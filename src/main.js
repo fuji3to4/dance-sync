@@ -1,4 +1,5 @@
 import { mountBatchView } from './ui/batch-view.js';
+import { mountViewerView } from './ui/viewer-view.js';
 
 const tabs = [...document.querySelectorAll('[data-tab]')];
 function show(name) {
@@ -8,7 +9,7 @@ function show(name) {
 for (const t of tabs) t.addEventListener('click', () => show(t.dataset.tab));
 
 mountBatchView(document.getElementById('batch-root'), {
-  // Task 11 wires the viewer here (「直前の結果を開く」).
   onResult: (folder, payload) => { window.dispatchEvent(new CustomEvent('dance-sync:result', { detail: { folder, payload } })); },
 });
+mountViewerView(document.getElementById('viewer-root'));
 show('batch');

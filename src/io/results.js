@@ -35,7 +35,7 @@ const reviveTable = (t) => Object.fromEntries(Object.entries(t).map(([k, v]) => 
 
 export async function writeResult(sink, folder, { result, landmarks, dance, audio, meta }) {
   const w = (name, text) => sink.writeText(`${folder}/${name}`, text);
-  await w(F.landmarks, toCSV(landmarkRows(landmarks)));
+  if (landmarks) await w(F.landmarks, toCSV(landmarkRows(landmarks))); // omitted when re-saving after recompute (raw data unchanged)
   await w(F.frames, toCSV(result.frames));
   await w(F.beats, toCSV(result.beats));
   await w(F.hits, toCSV(result.hits));
