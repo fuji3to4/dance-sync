@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>dance-sync smoke test</title>
+<!-- Import map: keep identical to /index.html (checked by tests/importmap.test.js). -->
+<script type="importmap">
+{
+  "imports": {
+    "mp4box": "../node_modules/mp4box/dist/mp4box.all.mjs",
+    "fflate": "../node_modules/fflate/esm/browser.js",
+    "uplot": "../node_modules/uplot/dist/uPlot.esm.js",
+    "@mediapipe/tasks-vision": "../node_modules/@mediapipe/tasks-vision/vision_bundle.mjs"
+  }
+}
+</script>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 1.5rem; max-width: 70rem; }
+  #verdict { font-size: 2.5rem; font-weight: bold; margin: .5rem 0; }
+  #verdict.ok { color: #0a7d2c; } #verdict.bad { color: #c0161b; }
+  #error { color: #c0161b; white-space: pre-wrap; font-weight: bold; }
+  pre { background: #f4f4f4; padding: .75rem; overflow: auto; max-height: 30rem; font-size: 12px; }
+  table { border-collapse: collapse; font-family: monospace; font-size: 12px; }
+  td, th { border: 1px solid #ccc; padding: 2px 6px; text-align: left; }
+  td.diff { background: #fdd; }
+  canvas { max-width: 100%; max-height: 70vh; border: 1px solid #999; }
+</style>
+</head>
+<body>
+<h1>dance-sync smoke test</h1>
+<p>動画ファイルを選び「Run twice」を押すと、<code>analyzeVideo</code> を exact モード・lite モデル・CPU で 2 回実行し、
+出力 CSV の SHA-256 を比較します（決定性チェック）。下のキャンバスには最初に検出されたフレームの骨格を重ねて表示します（向きの確認用）。</p>
+<p>
+  <input type="file" id="file" accept="video/*,.mp4,.mov">
+  <button id="run" disabled>Run twice</button>
+  <span id="status">Essentia を読み込み中…</span>
+</p>
+<div id="error"></div>
+<div id="verdict"></div>
+<h2>CSV SHA-256</h2>
+<table id="hashes"><thead><tr><th>file</th><th>run 1</th><th>run 2</th></tr></thead><tbody></tbody></table>
+<h2>Overlay</h2>
+<p id="overlay-note"></p>
+<canvas id="overlay" width="10" height="10"></canvas>
+<h2>Summary (run 1)</h2>
+<pre id="summary"></pre>
+
+<script type="module">
+import { DEFAULTS } from '../src/core/config.js';
+import { loadEssentia } from '../src/audio/essentia-loader.js';
+import { analyzeVideo } from '../src/pipeline/analyze-video.js';
+import { exactFrames, demuxMp4 } from '../src/video/frame-source.js';
+import { decodeToMono44k } from '../src/audio/audio-decode.js';
+import { writeResult } from '../src/io/results.js';
+import { MemorySink } from '../src/io/sinks.js';
+import { PoseLandmarker } from '@mediapipe/tasks-vision';
+
+const $ = (id) => document.getElementById(id);
+const CSVS = ['landmarks_raw.csv', 'frames.csv', 'beats.csv', 'hits.csv', 'sections.csv'];
+const settings = { ...DEFAULTS, mode: 'exact', model: 'lite', delegate: 'CPU' };
+const meta = { title: 'smoke', genre: '', dancer: '', self: 'self', take: '1', source: 'self', notes: '',
+  music_file: '', audio_offset_ms: 0, downbeat_time: null };
+
+window.addEventListener('error', (e) => fail(e.error ?? e.message));
+window.addEventListener('unhandledrejection', (e) => fail(e.reason));
+
+let essentia = null;
+loadEssentia().then((e) => {
+  essentia = e;
+  $('status').textContent = '準備完了。動画を選んでください。';
+  $('run').disabled = !$('file').files.length;
+}).catch((e) => fail(e));
+$('file').addEventListener('change', () => { $('run').disabled = !essentia || !$('file').files.length; });
+$('run').addEventListener('click', () => runTwice($('file').files[0]).catch(fail));
+
+function fail(e) {
+  console.error('[smoke]', e);
+  $('error').textContent = `${e?.name ?? 'Error'}: ${e?.message ?? e}`;
+  $('status').textContent = '失敗';
+  $('run').disabled = false;
+}
+
+async function sha256(text) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function runOnce(file, n) {
+  const t0 = performance.now();
+  const out = await analyzeVideo({
+    file, musicFile: null, meta, settings, essentia,
+    onProgress: ({ stage, ratio }) => { $('status').textContent = `run ${n}: ${stage} ${(ratio * 100).toFixed(0)}%`; },
+  });
+  const sink = new MemorySink();
+  await writeResult(sink, 'r', { ...out, meta });
+  const hashes = {};
+  for (const name of [...CSVS, 'summary.json']) hashes[name] = await sha256(await sink.readText(`r/${name}`));
+  const secs = (performance.now() - t0) / 1000;
+  console.log(`[smoke] run ${n}: ${out.landmarks.length} frames in ${secs.toFixed(1)} s`, out.videoInfo);
+  return { out, hashes, secs };
+}
+
+async function runTwice(file) {
+  $('run').disabled = true;
+  $('error').textContent = '';
+  $('verdict').textContent = '';
+  $('verdict').className = '';
+  $('hashes').tBodies[0].innerHTML = '';
+  $('summary').textContent = '';
+  $('overlay-note').textContent = '';
+
+  const a = await runOnce(file, 1);
+  const b = await runOnce(file, 2);
+
+  let same = true;
+  for (const name of Object.keys(a.hashes)) {
+    const eq = a.hashes[name] === b.hashes[name];
+    same &&= eq;
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${name}</td><td>${a.hashes[name]}</td><td class="${eq ? '' : 'diff'}">${b.hashes[name]}</td>`;
+    $('hashes').tBodies[0].append(tr);
+  }
+  $('verdict').textContent = same ? 'IDENTICAL' : 'DIFFERENT';
+  $('verdict').className = same ? 'ok' : 'bad';
+  console.log(`[smoke] ${same ? 'IDENTICAL' : 'DIFFERENT'}`, a.hashes, b.hashes);
+
+  const s = a.out.result.summary;
+  $('summary').textContent = JSON.stringify({
+    frames_processed: [a.out.landmarks.length, b.out.landmarks.length],
+    seconds: [a.secs, b.secs].map((x) => +x.toFixed(1)),
+    video: a.out.videoInfo,
+    audio_timing: await audioTiming(file),
+    bpm: s.audio.bpm,
+    low_conf_ratio: s.dance.low_conf_ratio,
+    summary: s,
+  }, null, 2);
+  $('status').textContent = '完了';
+
+  await drawOverlay(file, a.out);
+  $('run').disabled = false;
+}
+
+// Diagnostic for the container-offset assumption: decodeAudioData output length vs. the audio
+// track's full media duration (no priming trim) and its edit-list duration (trimmed).
+async function audioTiming(file) {
+  const buf = await file.arrayBuffer();
+  const dm = demuxMp4(buf);
+  if (!dm.hasAudio) return { has_audio: false };
+  const decoded = (await decodeToMono44k(buf)).length / 44100;
+  const t = dm.audioTrack;
+  const edits = (t.edits ?? []).filter((e) => e.media_time !== -1);
+  return {
+    has_audio: true,
+    container_offset_s: dm.audioContainerOffset,
+    decoded_s: decoded,
+    track_media_s: t.samples_duration / t.timescale,
+    track_edited_s: edits.length ? edits.reduce((acc, e) => acc + e.segment_duration, 0) / t.movie_timescale : null,
+    audio_edits: t.edits ?? null,
+  };
+}
+
+// Draw the first detected frame (normally frame 0) with its target skeleton.
+async function drawOverlay(file, out) {
+  const k = out.landmarks.findIndex((f) => f.detected);
+  if (k < 0) { $('overlay-note').textContent = '人物が検出されたフレームがありません。'; return; }
+  const lm = out.landmarks[k];
+  let i = 0, frame = null;
+  for await (const f of exactFrames(file, out.videoInfo)) {
+    if (i++ === k) { frame = f; break; }
+  }
+  const { width, height } = out.videoInfo;
+  const c = $('overlay');
+  c.width = width; c.height = height;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(frame.image, 0, 0);
+  ctx.lineWidth = Math.max(2, width / 300);
+  ctx.strokeStyle = '#00e5ff';
+  for (const { start, end } of PoseLandmarker.POSE_CONNECTIONS) {
+    const p = lm.image[start], q = lm.image[end];
+    ctx.beginPath(); ctx.moveTo(p.x * width, p.y * height); ctx.lineTo(q.x * width, q.y * height); ctx.stroke();
+  }
+  ctx.fillStyle = '#ff3d00';
+  for (const p of lm.image) { ctx.beginPath(); ctx.arc(p.x * width, p.y * height, ctx.lineWidth * 1.5, 0, 2 * Math.PI); ctx.fill(); }
+  $('overlay-note').textContent = `frame ${k} (t=${lm.t.toFixed(3)} s), ${width}×${height}, rotation ${out.videoInfo.rotation}°, poses ${lm.numPoses}, target ${lm.targetIndex}`;
+}
+</script>
+</body>
+</html>
