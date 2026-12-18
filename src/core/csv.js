@@ -12,7 +12,11 @@ function cell(v) {
 export function toCSV(rows, columns) {
   const cols = columns ?? (rows.length ? Object.keys(rows[0]) : []);
   const lines = [cols.map(cell).join(',')];
-  for (const r of rows) lines.push(cols.map((c) => cell(r[c])).join(','));
+  for (const r of rows) {
+    const line = cols.map((c) => cell(r[c])).join(',');
+    // A lone empty field would serialise to a blank line, which readers skip.
+    lines.push(cols.length === 1 && line === '' ? '""' : line);
+  }
   return BOM + lines.join('\r\n') + '\r\n';
 }
 
