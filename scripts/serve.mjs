@@ -26,9 +26,13 @@ const server = http.createServer(async (req, res) => {
       'Content-Length': st.size,
       'Cache-Control': 'no-cache',
     });
-    createReadStream(file).pipe(res);
+    const stream = createReadStream(file);
+    stream.on('error', () => { if (!res.headersSent) res.writeHead(500); res.destroy(); });
+    res.on('close', () => stream.destroy());
+    stream.pipe(res);
   } catch (e) {
     res.writeHead(e.code === 'ENOENT' || e.code === 'ENOTDIR' ? 404 : 500).end(e.code === 'ENOENT' ? 'Not found' : 'Error');
   }
 });
-server.listen(port, () => console.log(`http://localhost:${port}`));
+// Loopback only: dance videos may sit in the served folder.
+server.listen(port, '127.0.0.1', () => console.log(`http://localhost:${port}/`));
