@@ -39,7 +39,11 @@ export function detectHits(t, bodySpeed, cfg = DEFAULTS) {
   const EPS = 1e-9;
   for (let m = 1; m < n - 1; m++) {
     if (!isNum(s[m - 1]) || !isNum(s[m]) || !isNum(s[m + 1])) continue;
-    if (!(s[m - 1] - s[m] > EPS) || !(s[m + 1] >= s[m] - EPS)) continue;   // first sample of a (plateau) minimum
+    if (!(s[m - 1] - s[m] > EPS)) continue;
+    // True (plateau) minimum: scan past ties; the next differing value must be higher (or the series ends / goes NaN).
+    let e = m;
+    while (e + 1 < n && isNum(s[e + 1]) && Math.abs(s[e + 1] - s[m]) <= EPS) e++;
+    if (e + 1 < n && isNum(s[e + 1]) && !(s[e + 1] > s[m] + EPS)) continue;
     const { v: prePeak, k: pk } = prePeakAt(m);
     if (!(prePeak > 0) || !(prePeak >= thr)) continue;
     if (!(prePeak - s[m] >= cfg.hit_min_drop_ratio * prePeak)) continue;
@@ -129,6 +133,7 @@ export function computeDanceFeatures({ grid, stats: poseStats }, cfg = DEFAULTS)
     mean_extension: mean(grid.extension),
     median_body_tempo_bpm: median(tempo.body_tempo_bpm),
     low_conf_ratio: poseStats?.low_conf_ratio,
+    segments: poseStats?.segments,
   };
   return { grid, hits, tempo, stats };
 }

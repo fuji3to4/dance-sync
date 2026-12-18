@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePoseFrames } from './helpers/synth.js';
 import { preprocessPoses } from '../src/core/pose-preprocess.js';
-import { computeDanceFeatures } from '../src/core/dance-features.js';
+import { computeDanceFeatures, detectHits } from '../src/core/dance-features.js';
 import { median } from '../src/core/signal.js';
+import { DEFAULTS } from '../src/core/config.js';
 
 const W = 640, H = 480, TORSO = 100;
 const run = (duration, fn) => {
@@ -45,13 +46,12 @@ test('1 Hz vertical bobbing gives ~120 bpm body tempo', () => {
 test('all low_conf yields no hits, NaN tempo, no throw', () => {
   const r = run(8, () => null);
   assert.deepEqual(r.hits, []);
+  assert.ok(r.tempo.t.length > 0);
   assert.ok(r.tempo.body_tempo_bpm.every(Number.isNaN));
   assert.ok(r.grid.body_speed.every(Number.isNaN));
 });
 
-test('detectHits reports the descending half-drop crossing, linearly interpolated', async () => {
-  const { detectHits } = await import('../src/core/dance-features.js');
-  const { DEFAULTS } = await import('../src/core/config.js');
+test('detectHits reports the descending half-drop crossing, linearly interpolated', () => {
   const s = [0, 2, 2, 2, 1.5, 0.5, 0, 0];
   const t = s.map((_, i) => i / 30);
   const hits = detectHits(t, s, DEFAULTS);
@@ -59,4 +59,19 @@ test('detectHits reports the descending half-drop crossing, linearly interpolate
   // prePeak 2, s_min 0 (first plateau sample, index 6) -> half level 1, crossed midway between idx 4 and 5.
   assert.ok(Math.abs(hits[0].t - 4.5 / 30) < 1e-9, `t=${hits[0].t}`);
   assert.ok(Math.abs(hits[0].strength - 2) < 1e-9);
+});
+
+test('detectHits ignores a stair-step plateau that is followed by a lower value', () => {
+  // 1-plateau (10 frames > hit_min_interval_s) is not a minimum: the series drops to 0.2 afterwards.
+  const s = [2, 2, 2, ...new Array(10).fill(1), 0.2, 0.2, 0.2, 0.4];
+  const t = s.map((_, i) => i / 30);
+  const hits = detectHits(t, s, DEFAULTS);
+  assert.equal(hits.length, 1);
+  // true minimum at index 13, prePeak 1 -> half level 0.6, crossed midway between idx 12 and 13.
+  assert.ok(Math.abs(hits[0].t - 12.5 / 30) < 1e-9, `t=${hits[0].t}`);
+});
+
+test('stats carries the segment count from preprocessing', () => {
+  const r = run(4, () => ({ ...base }));
+  assert.equal(r.stats.segments, 1);
 });
