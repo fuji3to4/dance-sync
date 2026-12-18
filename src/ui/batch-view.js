@@ -1,0 +1,180 @@
+// 分析 tab: queue videos, enter metadata, analyze sequentially into an output folder.
+import { analyzeVideo } from '../pipeline/analyze-video.js';
+import { loadEssentia } from '../audio/essentia-loader.js';
+import { DirSink, ZipSink } from '../io/sinks.js';
+import { writeResult, hasResult, rebuildIndex } from '../io/results.js';
+import { sanitizeName, uniqueName } from '../core/naming.js';
+import { DEFAULTS } from '../core/config.js';
+import { createRow } from './batch-row.js';
+
+const log = (...a) => console.log('[batch]', ...a);
+const DEBUG_OPFS = new URLSearchParams(location.search).get('opfs') === '1';
+
+const TEMPLATE = `
+<section class="batch">
+  <div id="batch-banner" class="banner" hidden>このブラウザではフォルダ保存ができないため、動画ごとに ZIP をダウンロードします</div>
+  <div class="bar">
+    <button type="button" id="batch-pick-dir">出力フォルダを選ぶ</button>
+    <span id="batch-dir-label">未選択</span>
+  </div>
+  <div id="batch-drop" class="drop">動画をここにドロップ、または
+    <input type="file" id="batch-file-input" accept="video/*" multiple>
+  </div>
+  <fieldset class="settings">
+    <label>モード <select id="set-mode">
+      <option value="exact" selected>正確・全フレーム</option>
+      <option value="preview">高速プレビュー</option></select>
+      <small id="set-mode-note" hidden>結果は再現しません</small></label>
+    <label>モデル <select id="set-model">
+      <option value="heavy" selected>heavy</option><option value="full">full</option><option value="lite">lite</option></select></label>
+    <label>計算 <select id="set-delegate">
+      <option value="GPU" selected>GPU</option><option value="CPU">CPU</option></select></label>
+    <label><input type="checkbox" id="set-skip" checked> 出力済みはスキップ</label>
+  </fieldset>
+  <div class="bar">
+    <button type="button" id="batch-apply">選択行に一括適用</button>
+    <button type="button" id="batch-start">開始</button>
+    <button type="button" id="batch-stop" disabled>停止</button>
+    <span id="batch-overall"></span>
+  </div>
+  <p class="note">処理中はこのタブを前面に表示したままにしてください。PC がスリープしないようにしてください</p>
+  <div id="batch-rows"></div>
+</section>`;
+
+export function mountBatchView(root, { onResult = () => {} } = {}) {
+  root.innerHTML = TEMPLATE;
+  const $ = (id) => root.querySelector(`#${id}`);
+  const rows = [];
+  let nextIndex = 0;
+  let sink = null;
+  let controller = null;
+  const lastResults = [];
+  if (DEBUG_OPFS) window.__danceSync = { get sink() { return sink; }, lastResults };
+
+  function setSink(s, label) { sink = s; $('batch-dir-label').textContent = label; log('output', label); }
+
+  if (!window.showDirectoryPicker && !DEBUG_OPFS) {
+    $('batch-banner').hidden = false;
+    setSink(new ZipSink(), 'ZIP ダウンロード');
+  }
+  if (DEBUG_OPFS) {
+    navigator.storage.getDirectory().then((h) => setSink(new DirSink(h), '（デバッグ）ブラウザ内ストレージ'));
+  }
+
+  $('batch-pick-dir').addEventListener('click', async () => {
+    if (DEBUG_OPFS) {
+      setSink(new DirSink(await navigator.storage.getDirectory()), '（デバッグ）ブラウザ内ストレージ');
+      return;
+    }
+    if (!window.showDirectoryPicker) { setSink(new ZipSink(), 'ZIP ダウンロード'); return; }
+    try {
+      const h = await window.showDirectoryPicker({ mode: 'readwrite' });
+      setSink(new DirSink(h), h.name);
+    } catch (e) { if (e.name !== 'AbortError') console.error('[batch]', e); }
+  });
+
+  $('set-mode').addEventListener('change', () => { $('set-mode-note').hidden = $('set-mode').value !== 'preview'; });
+
+  function addFiles(files) {
+    for (const f of files) {
+      const row = createRow(f, nextIndex++, (r) => {
+        if (controller) return;
+        rows.splice(rows.indexOf(r), 1);
+        r.el.remove();
+      });
+      rows.push(row);
+      $('batch-rows').append(row.el);
+    }
+    log('queued', rows.length);
+  }
+  $('batch-file-input').addEventListener('change', (e) => { addFiles([...e.target.files]); e.target.value = ''; });
+  const drop = $('batch-drop');
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', (e) => {
+    e.preventDefault(); drop.classList.remove('over');
+    addFiles([...e.dataTransfer.files]);
+  });
+
+  $('batch-apply').addEventListener('click', () => {
+    const src = rows.find((r) => r.isSelected());
+    if (!src) return;
+    for (const r of rows) {
+      if (r === src || !r.isChecked()) continue;
+      for (const f of ['title', 'genre', 'dancer', 'self', 'source']) r.setValue(f, src.getValue(f));
+    }
+  });
+
+  /** Case-insensitive folder allocation (Windows folders collide on Take/take). */
+  function makeAllocator(existingDirs) {
+    const byLower = new Map(existingDirs.map((n) => [n.toLowerCase(), n]));
+    return {
+      existing: (base) => byLower.get(base.toLowerCase()) ?? null,
+      create(base) {
+        const lower = uniqueName(base.toLowerCase(), new Set(byLower.keys()));
+        const name = base + lower.slice(base.length);
+        byLower.set(lower, name);
+        return name;
+      },
+    };
+  }
+
+  async function run() {
+    if (controller) return;
+    if (!sink) { alert('先に出力フォルダを選んでください'); return; }
+    const queue = rows.filter((r) => !r.done);
+    if (!queue.length) return;
+    controller = new AbortController();
+    const { signal } = controller;
+    $('batch-start').disabled = true;
+    $('batch-stop').disabled = false;
+    const settings = {
+      ...DEFAULTS, mode: $('set-mode').value, model: $('set-model').value, delegate: $('set-delegate').value,
+    };
+    const skip = $('set-skip').checked;
+    const alloc = makeAllocator(sink instanceof DirSink ? await sink.listDirs() : []);
+    let essentia = null;
+    let n = 0;
+    for (const row of queue) {
+      if (signal.aborted) break;
+      n++;
+      $('batch-overall').textContent = `${n}/${queue.length}`;
+      try {
+        const base = sanitizeName(row.file.name);
+        const existing = alloc.existing(base);
+        if (skip && existing !== null && await hasResult(sink, existing)) {
+          row.setStatus('スキップ', 'skipped'); row.done = true; log('skip', existing); continue;
+        }
+        row.setStatus('処理中', 'running');
+        essentia ??= await loadEssentia();
+        const meta = row.getMeta();
+        log('start', row.file.name, meta);
+        const out = await analyzeVideo({
+          file: row.file, musicFile: row.getMusicFile(), meta, settings, essentia, signal,
+          onProgress: ({ stage, ratio }) => row.setProgress(stage, ratio),
+        });
+        const folder = alloc.create(base);
+        await writeResult(sink, folder, { ...out, meta });
+        if (sink instanceof ZipSink) await sink.flush(`${folder}.zip`);
+        else await rebuildIndex(sink);
+        row.setStatus('完了', 'done'); row.done = true; row.clearProgress();
+        const payload = { ...out, sink, folder, file: row.file };
+        lastResults.push({ folder, payload });
+        log('done', folder);
+        onResult(folder, payload);
+      } catch (e) {
+        if (e && e.name === 'AbortError') { row.setStatus('中止', 'aborted'); log('aborted', row.file.name); break; }
+        console.error('[batch] error', row.file.name, e);
+        row.setStatus(`エラー: ${e && e.message ? e.message : e}`, 'error');
+        row.done = true;
+      }
+    }
+    controller = null;
+    $('batch-start').disabled = false;
+    $('batch-stop').disabled = true;
+    $('batch-overall').textContent += ' 終了';
+    log('finished');
+  }
+  $('batch-start').addEventListener('click', run);
+  $('batch-stop').addEventListener('click', () => controller?.abort());
+}

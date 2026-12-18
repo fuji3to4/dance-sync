@@ -15,8 +15,17 @@
   }
 }
 </script>
+<link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-<p>dance-sync（準備中）</p>
+<nav class="tabs">
+  <button type="button" data-tab="batch" aria-selected="true">分析</button>
+  <button type="button" data-tab="viewer" aria-selected="false">振り返り</button>
+</nav>
+<main>
+  <div data-panel="batch"><div id="batch-root"></div></div>
+  <div data-panel="viewer" hidden><div id="viewer-root"></div></div>
+</main>
+<script type="module" src="/src/main.js"></script>
 </body>
 </html>
