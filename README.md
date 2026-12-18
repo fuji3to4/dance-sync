@@ -22,6 +22,8 @@ npm run models      # 骨格モデル (lite / full / heavy) を models/ にダ�
 npm run serve       # http://localhost:8000 でローカルサーバー起動
 ```
 
+サーバーは `127.0.0.1`（自分の PC）だけで待ち受けます。同じネットワークの他の機器からは見えません（動画が入ったフォルダを配信するため）。
+
 ブラウザで `http://localhost:8000` を開きます。`file://` では ES モジュールや WASM が不安定なので、必ずサーバー経由で開いてください。サーバーは Ctrl+C で止めます。
 
 ```
@@ -85,7 +87,7 @@ ffmpeg -i in.mov -c:v libx264 -crf 18 -c:a aac out.mp4
 - 動画に骨格が重なって再生され（低信頼度のフレームは灰色）、下の時系列グラフ（モーションエネルギー、RMS / オンセット、拍の線、キメの点）の再生位置カーソルと連動します。グラフをクリックするとその時刻へ移動します。
 - 右の「現在値」（小節:拍、`motion_energy`、`body_speed` など）と「サマリー」（`sync.*` / `audio.*` / `dance.*`）が表示されます。
 - 補正:
-  - 「ずれ補正(ms)」を入力する。
+  - 「ずれ補正(ms)」を入力する。 空欄や数字以外のときは保存せず「ずれ補正には数値を入れてください」と表示します（0 とは見なしません）。
   - 「再生位置に一番近い拍を1拍目にする」で 1 拍目を指定する。
   - 「再計算して保存」で `beats.csv` / `hits.csv` / `sections.csv` / `frames.csv` / `summary.json` / `meta.json` などを更新し、`all_videos_summary.csv` も更新します（`landmarks_raw.csv` は変わりません。動画の再処理は不要です）。
 
@@ -123,6 +125,7 @@ CSV は UTF-8（BOM 付き、Excel で文字化けしません）、1 行目が�
 | | `<j>_x`, `<j>_y` | 腰中心 `hip_c` からの相対位置（胴の長さ単位、y は上向き） |
 | 速さ・加速度・ジャーク（関節ごと） | `<j>_speed`, `<j>_accel`, `<j>_jerk` | 平滑化後の速さ・加速度の大きさ・ジャークの大きさ |
 | 全身 | `body_speed` | 各関節の速さの平均 |
+| （非出力） | 肩・腰の関節ごとの速さ | 出力しません。必要なら `landmarks_raw.csv` から再計算できます |
 | | `motion_energy` | 各関節の速さの二乗の合計 |
 | | `extension` | 手首 2 点・足首 2 点の腰中心からの平均距離 |
 | | `bounce` | 腰中心の縦位置から 2 秒の移動中央値を引いたもの（上下動） |
@@ -163,7 +166,7 @@ CSV は UTF-8（BOM 付き、Excel で文字化けしません）、1 行目が�
 |---|---|
 | `section`, `start_t`, `end_t`, `n_beats` | 区間番号、開始・終了時刻、拍数 |
 | `motion_energy_`, `body_speed_`, `extension_`, `rms_`, `low_`, `onset_` に `mean` / `var` を付けた列（例: `motion_energy_mean`, `rms_var`） | 区間内の平均と分散（除外フレームは含まない） |
-| `xcorr_energy_rms_r`, `xcorr_energy_rms_lag_ms` | 区間内のモーションエネルギーと RMS の相互相関の最大値と遅れ |
+| `xcorr_energy_rms_r`, `xcorr_energy_rms_lag_ms` | 区間内のモーションエネルギーと RMS の相互相関の最大値と遅れ。重なるサンプルが少なすぎる（各ラグで max(2×最大ラグ+1, 使用サンプルの半分) 組未満の）ときは空（NaN） |
 | `hit_count`, `hit_offset_mean_ms` | 区間内のキメの数とずれの平均 |
 
 ### `summary.json` と `all_videos_summary.csv`
@@ -178,7 +181,7 @@ CSV は UTF-8（BOM 付き、Excel で文字化けしません）、1 行目が�
 - `sync`: シンクロ指標（次節）
 - `downbeat_time_used`, `audio_offset_ms`
 
-`all_videos_summary.csv` は 1 動画 1 行で、`folder` 列の後に `summary.json` の値を `_` でつないだ列名（例: `meta_title`, `audio_bpm`, `sync_hit_offset_mean_ms`, `dance_low_conf_ratio`）で並べたものです。`settings_*` と `versions_*` は含まれません（個々の `summary.json` を見てください）。
+`all_videos_summary.csv` は 1 動画 1 行で、`folder` 列の後に `summary.json` の値を `_` でつないだ列名（例: `meta_title`, `audio_bpm`, `sync_hit_offset_mean_ms`, `dance_low_conf_ratio`）で並べたものです。`settings_model`, `settings_delegate`（あれば `settings_mode`）は含まれますが、それ以外の `settings_*` と `versions_*` は含まれません（個々の `summary.json` を見てください）。
 
 `meta.json`（入力メタ情報）、`dance.json`（ダンス特徴の 30 Hz データとキメ・テンポ）、`audio.json`（音楽の拍とフレーム特徴）は、再計算の入力です。消さないでください（振り返りタブの再計算に必要です）。
 
@@ -188,8 +191,9 @@ CSV は UTF-8（BOM 付き、Excel で文字化けしません）、1 行目が�
 
 - 位置と速さの単位は胴の長さ（肩中点〜腰中点の距離）です。速さは「胴/秒」、加速度は「胴/秒²」、y は上向きです。胴の長さは、カット疑いで区切った区間ごとの中央値で正規化します。
 - 速度・加速度・ジャークは、Savitzky–Golay 平滑化（窓 7、次数 2）の後に微分して求めます（区間をまたいで平滑化・微分しません）。
+- 拍の外にあるキメ（最初・最後の拍から半拍分より遠い）は `offset_ms` が空で、`bar` / `beat_in_bar` も空になります。
 - キメ（hit）: `body_speed` が高い状態から急に落ちて極小になる瞬間。極小の直前 0.3 秒以内の最大値（pre-peak）が全体の上位 25%（75 パーセンタイル以上）にあり、そこから 50% 以上落ちた極小を候補にします。キメの時刻は、pre-peak から極小へ下る途中で速さが (pre-peak + 極小) / 2 まで下がった瞬間（フレーム間は線形補間）で、強さ（`strength`）は pre-peak − 極小です。0.15 秒以内に続く候補は強い方を残します。
-- 体のテンポ（`dance.body_tempo_bpm`）: `motion_energy` の自己相関から求めた周期（6 秒の窓を 1 秒ずつずらし、周期 0.25〜2 秒の範囲）の BPM を、全体で中央値にしたものです。
+- 体のテンポ（`dance.body_tempo_bpm`）: `motion_energy` の自己相関から求めた周期（6 秒の窓を 1 秒ずつずらし、周期 0.25〜2 秒の範囲）の BPM を、全体で中央値にしたものです。自己相関のピークは放物線補間でフレーム間（サブサンプル）まで求めるので、BPM は 30 Hz の整数ラグに丸められません。
 
 ### 音楽の特徴
 
@@ -217,7 +221,7 @@ CSV は UTF-8（BOM 付き、Excel で文字化けしません）、1 行目が�
 | `tempo_ratio` | 体のテンポ ÷ 曲の BPM |
 | `tempo_ratio_nearest` | `tempo_ratio` に最も近い比（0.25, 0.5, 1, 2, 4 のいずれか。対数距離で最も近いもの） |
 | `tempo_ratio_dev` | `tempo_ratio / tempo_ratio_nearest − 1`（最寄りの整数比からの相対ずれ） |
-| `xcorr_energy_rms_r`, `xcorr_energy_onset_r`, `xcorr_energy_low_r` | `motion_energy` と `rms` / `onset` / `low` の相互相関（±0.5 秒）の最大値 |
+| `xcorr_energy_rms_r`, `xcorr_energy_onset_r`, `xcorr_energy_low_r` | `motion_energy` と `rms` / `onset` / `low` の相互相関（±0.5 秒）の最大値。重なるサンプルが短すぎると NaN |
 | `xcorr_energy_rms_lag_ms`, `xcorr_energy_onset_lag_ms`, `xcorr_energy_low_lag_ms` | そのときの遅れ [ms]（正 = 動きが音楽より遅れる） |
 | `section_energy_rms_corr` | 区間ごとの平均 `motion_energy` と平均 `rms` の相関（盛り上がりの一致） |
 
@@ -226,7 +230,7 @@ CSV は UTF-8（BOM 付き、Excel で文字化けしません）、1 行目が�
 ### 音声の位置合わせ（音楽ファイルを紐づけたとき）
 
 - 録音音声と元の音楽のオンセット包絡の相互相関で位置を合わせます。`audio.align_offset_s` は「動画の時刻 = 音楽の時刻 + `align_offset_s`」となるずれ、`audio.align_r` はそのときの相関の強さです。`align_r` が 0.3 未満（または求められない）と `audio.align_warning` が true になり、振り返りタブで赤く表示されます。
-- `audio.container_offset_s` は mp4 のエディットリストから求めた、映像と音声の開始時刻のずれです。映像だけの動画、または音声がない動画では 0 です。音楽ファイルを紐づけた場合、`align_offset_s` にはすでにこの値が含まれています。両方を足さないでください。
+- `audio.container_offset_s` は mp4 のエディットリストから求めた、映像と音声の開始時刻のずれです。映像だけの動画、音声がない動画、または音楽ファイルとの位置合わせに失敗してこの値が適用されなかった場合は 0 です。音楽ファイルを紐づけた場合、`align_offset_s` にはすでにこの値が含まれています。両方を足さないでください。
 - 動画に音声がなく音楽ファイルもない場合、拍・音楽の列は空になり、拍関連の指標は計算できません。
 
 ## 符号と単位の約束
@@ -253,7 +257,7 @@ CSV は UTF-8（BOM 付き、Excel で文字化けしません）、1 行目が�
 - GPU ではごくわずかに数値が揺れることがあります。厳密な再現が必要なら CPU を選んでください。
 - 「高速プレビュー」は再現しません。
 - 設定とライブラリのバージョンは `summary.json` の `settings` / `versions` に記録されます。
-- 動作確認: `npm run serve` の状態で `http://localhost:8000/dev/smoke.html` を開き、動画を選んで「Run twice」を押すと、exact モード・lite・CPU で 2 回処理して CSV の SHA-256 を比較し、`IDENTICAL` / `DIFFERENT` と表示します。同じページに `audio_timing` も出ます（下記）。最終コードで Chrome 上で再実行し、`IDENTICAL` を確認済みです。`landmarks_raw.csv` のハッシュも、数時間前の実行（同じ PC）と一致しました。
+- 動作確認: `npm run serve` の状態で `http://localhost:8000/dev/smoke.html` を開き、動画を選んで「Run twice」を押すと、exact モード・lite・CPU で 2 回処理して CSV の SHA-256 を比較し、`IDENTICAL` / `DIFFERENT` と表示します。同じページに `audio_timing` も出ます（下記）。最終コードで Chrome 上で再実行し、`IDENTICAL` を確認済みです。`landmarks_raw.csv` のハッシュも、2026-12-18 の実行どうし（同じ PC）で一致しました。
 
 ### デバッグ用
 
