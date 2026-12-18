@@ -1,0 +1,50 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { makePoseFrames } from './helpers/synth.js';
+import { preprocessPoses } from '../src/core/pose-preprocess.js';
+import { computeDanceFeatures } from '../src/core/dance-features.js';
+import { median } from '../src/core/signal.js';
+
+const W = 640, H = 480, TORSO = 100;
+const run = (duration, fn) => {
+  const frames = makePoseFrames({ duration, fps: 30, width: W, height: H, fn });
+  return computeDanceFeatures(preprocessPoses(frames, { width: W, height: H, duration }));
+};
+const base = { hip: [320, 300], torso: TORSO };
+
+test('constant-velocity wrist has speed ~1 torso/s', () => {
+  const r = run(4, (t) => ({ ...base, overrides: { r_wrist: [320 + 50 + 100 * t, 300] } }));
+  const v = r.grid.r_wrist_speed.slice(10, -10);
+  for (const x of v) assert.ok(Math.abs(x - 1) < 0.05, `speed ${x}`);
+});
+
+test('move-then-freeze (0.3 s moving, 0.2 s still) yields a hit at each freeze onset', () => {
+  const pos = (t) => {
+    const c = Math.floor(t / 0.5 + 1e-9), ph = t - c * 0.5;
+    return (c * 0.3 + Math.min(ph, 0.3)) * 100;   // px; 1 torso/s
+  };
+  const dur = 6;
+  const r = run(dur, (t) => ({ hip: [50 + pos(t), 300], torso: TORSO }));
+  const onsets = [];
+  for (let c = 0; c < dur / 0.5; c++) onsets.push(c * 0.5 + 0.3);
+  const expected = onsets.filter((o) => o > 0.5 && o < dur - 0.5);
+  for (const o of expected) {
+    const near = r.hits.find((h) => Math.abs(h.t - o) <= 1 / 30 + 1e-9);
+    assert.ok(near, `no hit near ${o}; hits=${r.hits.map((h) => h.t.toFixed(3))}`);
+  }
+  assert.ok(Math.abs(r.hits.length - dur / 0.5) <= 1, `count ${r.hits.length}`);
+});
+
+test('1 Hz vertical bobbing gives ~120 bpm body tempo', () => {
+  const r = run(20, (t) => ({ hip: [320, 300 + 30 * Math.sin(2 * Math.PI * t)], torso: TORSO }));
+  const m = median(r.tempo.body_tempo_bpm);
+  assert.ok(Math.abs(m - 120) <= 3, `median ${m}`);
+  assert.ok(Math.abs(r.stats.median_body_tempo_bpm - 120) <= 3);
+});
+
+test('all low_conf yields no hits, NaN tempo, no throw', () => {
+  const r = run(8, () => null);
+  assert.deepEqual(r.hits, []);
+  assert.ok(r.tempo.body_tempo_bpm.every(Number.isNaN));
+  assert.ok(r.grid.body_speed.every(Number.isNaN));
+});
