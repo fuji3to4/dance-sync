@@ -87,6 +87,8 @@ function flatten(obj, prefix, out) {
   return out;
 }
 
+const KEEP_SETTINGS = new Set(['settings_model', 'settings_delegate', 'settings_mode']);
+
 export async function rebuildIndex(sink) {
   const folders = (await sink.listDirs()).slice().sort();
   const rows = [];
@@ -97,7 +99,7 @@ export async function rebuildIndex(sink) {
     if (text === null) continue;
     const flat = flatten(JSON.parse(text), '', {});
     for (const k of Object.keys(flat)) {
-      if (k.startsWith('settings_') || k.startsWith('versions_')) delete flat[k];
+      if ((k.startsWith('settings_') && !KEEP_SETTINGS.has(k)) || k.startsWith('versions_')) delete flat[k];
     }
     const row = { folder, ...flat };
     for (const k of Object.keys(row)) if (!seen.has(k)) { seen.add(k); cols.push(k); }

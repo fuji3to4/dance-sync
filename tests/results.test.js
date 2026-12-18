@@ -23,7 +23,7 @@ function build(title = 'x') {
     dance: { grid, hits, tempo: { t: [0, NaN], body_tempo_bpm: [60, NaN] }, stats: { low_conf_ratio: 0.02, segments: 1 } },
     audio: { source: 'video', bpm: 120, beatConfidence: 0.8, beats, key: 'C', scale: 'major', keyStrength: 0.5, alignOffset: 0.12, alignR: 0.6, frames },
     meta: { title, genre: '', dancer: '', self: 'self', take: '1', source: 'self', notes: '', music_file: '', audio_offset_ms: 0, downbeat_time: 1 },
-    settings: { ...DEFAULTS, mode: 'exact' }, videoInfo: { width: 1 }, versions: { app: 'x' },
+    settings: { ...DEFAULTS, mode: 'exact', model: 'lite', delegate: 'GPU' }, videoInfo: { width: 1 }, versions: { app: 'x' },
   };
 }
 const lm = () => [
@@ -85,7 +85,9 @@ test('rebuildIndex flattens and parses back', async () => {
   assert.deepEqual(rows.map((r) => r.folder), ['a', 'b']);
   assert.equal(rows[1].meta_title, '恋, ダンス');
   assert.ok('sync_hit_offset_mean_ms' in rows[0]);
-  assert.ok(!Object.keys(rows[0]).some((k) => k.startsWith('settings_') || k.startsWith('versions_')));
+  assert.ok(!Object.keys(rows[0]).some((k) => (k.startsWith('settings_') && !['settings_model', 'settings_delegate', 'settings_mode'].includes(k)) || k.startsWith('versions_')));
+  assert.ok('settings_model' in rows[0] && 'settings_delegate' in rows[0] && 'settings_mode' in rows[0]);
+  assert.ok(!('settings_grid_hz' in rows[0]));
 });
 
 test('hasResult', async () => {

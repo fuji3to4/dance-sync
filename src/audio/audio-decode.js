@@ -2,13 +2,13 @@
 const SR = 44100;
 
 /**
- * @param {ArrayBuffer} arrayBuffer encoded audio (or a video file with an audio track); not detached
+ * @param {ArrayBuffer} arrayBuffer encoded audio (or a video file with an audio track); detached by decoding, so pass a buffer you do not reuse
  * @returns {Promise<Float32Array>} mono (channel average) at 44100 Hz
  */
 export async function decodeToMono44k(arrayBuffer) {
   const decodeCtx = new OfflineAudioContext(1, 1, SR);
-  // decodeAudioData detaches its input; decode a copy so the caller's buffer stays usable.
-  const decoded = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
+  // decodeAudioData detaches its input (callers pass a fresh file.arrayBuffer() each time).
+  const decoded = await decodeCtx.decodeAudioData(arrayBuffer);
   const length = Math.round(decoded.duration * SR);
   if (length < 1) throw new Error('empty audio track');
   // Rendering into a 1-channel destination downmixes (speaker rules: mono = average of L and R).

@@ -30,31 +30,36 @@ function frameFeatures(essentia, sig, hop, chroma, cfg) {
     }
     out.rms.push(Math.sqrt(sq / frame));
 
-    const vec = essentia.arrayToVector(buf);
-    const w = essentia.Windowing(vec, true, frame, 'hann');
-    const s = essentia.Spectrum(w.frame);
-    const mag = essentia.vectorToArray(s.spectrum);
-    let low = 0, high = 0, num = 0, den = 0, flux = 0;
-    for (let k = 0; k < mag.length; k++) {
-      const f = k * binHz, m = mag[k];
-      if (f < cfg.low_band_hz) low += m * m;
-      if (f > cfg.high_band_hz) high += m * m;
-      num += f * m; den += m;
-      if (prev) { const d = m - prev[k]; if (d > 0) flux += d; }
-    }
-    out.low.push(low); out.high.push(high);
-    out.centroid.push(den > 0 ? num / den : 0);
-    out.onset.push(flux);
-    prev = mag;
+    // Free the WASM vectors even if a call throws mid-frame.
+    let vec = null, w = null, s = null, p = null, h = null;
+    try {
+      vec = essentia.arrayToVector(buf);
+      w = essentia.Windowing(vec, true, frame, 'hann');
+      s = essentia.Spectrum(w.frame);
+      const mag = essentia.vectorToArray(s.spectrum);
+      let low = 0, high = 0, num = 0, den = 0, flux = 0;
+      for (let k = 0; k < mag.length; k++) {
+        const f = k * binHz, m = mag[k];
+        if (f < cfg.low_band_hz) low += m * m;
+        if (f > cfg.high_band_hz) high += m * m;
+        num += f * m; den += m;
+        if (prev) { const d = m - prev[k]; if (d > 0) flux += d; }
+      }
+      out.low.push(low); out.high.push(high);
+      out.centroid.push(den > 0 ? num / den : 0);
+      out.onset.push(flux);
+      prev = mag;
 
-    if (chroma) {
-      const p = essentia.SpectralPeaks(s.spectrum);
-      const h = essentia.HPCP(p.frequencies, p.magnitudes);
-      const arr = essentia.vectorToArray(h.hpcp);
-      for (let c = 0; c < 12; c++) chromaCols[c].push(arr[c]);
-      p.frequencies.delete(); p.magnitudes.delete(); h.hpcp.delete();
+      if (chroma) {
+        p = essentia.SpectralPeaks(s.spectrum);
+        h = essentia.HPCP(p.frequencies, p.magnitudes);
+        const arr = essentia.vectorToArray(h.hpcp);
+        for (let c = 0; c < 12; c++) chromaCols[c].push(arr[c]);
+      }
+    } finally {
+      p?.frequencies.delete(); p?.magnitudes.delete(); h?.hpcp.delete();
+      w?.frame.delete(); s?.spectrum.delete(); vec?.delete();
     }
-    w.frame.delete(); s.spectrum.delete(); vec.delete();
   }
   return { ...out, chromaCols };
 }
