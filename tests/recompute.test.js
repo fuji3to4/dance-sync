@@ -76,19 +76,59 @@ test('tempoRatio', () => {
   assert.deepEqual(tempoRatio(60, 120), { tempo_ratio: 0.5, tempo_ratio_nearest: 0.5, tempo_ratio_dev: 0 });
 });
 
-test('inactive music drops beats; low_conf hits excluded', () => {
+test('inactive music drops beats; boundaries kept/dropped', () => {
+  const bs = beatsEvery(0.5);
+  const r = recompute(build({ beats: bs, active: (x) => (x >= 5 && x < 8 ? 0 : 1) }));
+  const ts = r.beats.map((b) => b.t);
+  for (const t of [5, 5.5, 6, 6.5, 7, 7.5]) assert.ok(!ts.includes(t), 'dropped ' + t);
+  for (const t of [0, 4.5, 8, 8.5, 19]) assert.ok(ts.includes(t), 'kept ' + t);
+  assert.equal(ts.length, bs.length - 6);
+});
+
+test('beat dropping uses shifted time with audio_offset_ms', () => {
+  const bs = beatsEvery(0.5);
+  const inp = build({ beats: bs, active: (x) => (x >= 5 && x < 8 ? 0 : 1) });
+  inp.meta.audio_offset_ms = 100;
+  const ts = recompute(inp).beats.map((b) => b.t);
+  // music (and its silent gap) moves to [5.1, 8.1)
+  assert.equal(ts.length, bs.length - 6);
+  assert.ok(!ts.some((t) => t > 5.05 && t < 8.05), 'no beats inside shifted gap');
+  assert.ok(ts.some((t) => Math.abs(t - 4.6) < 1e-9));
+  assert.ok(ts.some((t) => Math.abs(t - 8.1) < 1e-9));
+});
+
+test('low_conf and inactive-music hits are excluded, others kept', () => {
   const bs = beatsEvery(0.5);
   const hits = hitsAt(bs, 0.03);
   const r = recompute(build({ beats: bs, hits, active: (x) => (x >= 5 && x < 8 ? 0 : 1),
     lowConf: (x) => (x >= 12 && x < 14 ? 1 : 0) }));
-  assert.ok(!r.beats.some((b) => b.t >= 5.1 && b.t < 7.9));
-  const ex = r.hits.filter((h) => h.excluded === 1);
-  assert.ok(ex.length > 0);
-  assert.ok(ex.every((h) => (h.t >= 5 && h.t < 8) || (h.t >= 12 && h.t < 14)));
-  assert.equal(r.summary.sync.hit_count, hits.length - ex.length);
-  assert.equal(r.summary.dance.hit_count, hits.length - ex.length);
-  const lc = r.frames.find((f) => f.t > 12.5);
-  assert.equal(lc.excluded, 1);
+  const inLow = r.hits.filter((h) => h.t >= 12 && h.t < 14);
+  assert.ok(inLow.length > 0 && inLow.every((h) => h.excluded === 1));
+  const inGap = r.hits.filter((h) => h.t >= 5 && h.t < 8);
+  assert.ok(inGap.length > 0 && inGap.every((h) => h.excluded === 1));
+  const rest = r.hits.filter((h) => !(h.t >= 12 && h.t < 14) && !(h.t >= 5 && h.t < 8));
+  assert.ok(rest.length > 0 && rest.every((h) => h.excluded === 0));
+  assert.equal(r.summary.sync.hit_count, rest.length);
+  assert.equal(r.frames.find((f) => f.t > 12.5).excluded, 1);
+});
+
+test('hits far outside the beat span get NaN offset/phase and stay out of stats', () => {
+  const bs = beatsEvery(0.5, 18).filter((b) => b >= 2);
+  const hits = [...hitsAt(bs, 0.03), { t: 0.5, strength: 1 }, { t: 19.5, strength: 1 }];
+  const r = recompute(build({ beats: bs, hits }));
+  const far = r.hits.filter((h) => h.t === 0.5 || h.t === 19.5);
+  assert.equal(far.length, 2);
+  for (const h of far) { assert.ok(Number.isNaN(h.offset_ms)); assert.ok(Number.isNaN(h.phase)); }
+  assert.ok(Math.abs(r.summary.sync.hit_offset_mean_ms - 30) < 0.5);
+  assert.equal(r.summary.sync.hit_within_50ms_ratio, 1);
+});
+
+test('frame resampling direction: corrected(t) = source(t - offset)', () => {
+  const inp = build({ beats: [], rms: (x) => x });
+  inp.meta.audio_offset_ms = 100;
+  const r = recompute(inp);
+  assert.ok(Number.isNaN(r.frames[2].rms));
+  for (const i of [3, 30, 300]) assert.ok(Math.abs(r.frames[i].rms - (i / 30 - 0.1)) < 1e-9, 'row ' + i);
 });
 
 test('empty audio and NaN dance still produce tables and null metrics', () => {

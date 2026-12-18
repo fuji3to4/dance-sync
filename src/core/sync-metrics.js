@@ -12,6 +12,13 @@ function meanSd(v) {
   return { mean, sd };
 }
 
+// A hit farther than half a beat interval outside the first/last beat has no meaningful beat offset.
+export function hitNearBeats(beats, t) {
+  if (beats.length < 2) return false;
+  const pre = (beats[1] - beats[0]) / 2, post = (beats[beats.length - 1] - beats[beats.length - 2]) / 2;
+  return t >= beats[0] - pre && t <= beats[beats.length - 1] + post;
+}
+
 export function hitBeatStats(hits, beats, includeHalf) {
   const cand = [];
   if (includeHalf) {
@@ -22,7 +29,7 @@ export function hitBeatStats(hits, beats, includeHalf) {
   } else cand.push(...beats);
 
   const rows = hits.map((h) => {
-    const ci = nearestIndex(cand, h.t);
+    const ci = hitNearBeats(beats, h.t) ? nearestIndex(cand, h.t) : -1;
     const nearest = ci < 0 ? NaN : cand[ci];
     let phase = NaN;
     for (let k = 0; k < beats.length - 1; k++) {

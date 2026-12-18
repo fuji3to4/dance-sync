@@ -91,7 +91,7 @@ export function recompute({ dance, audio, meta = {}, settings = {}, videoInfo = 
   hitRows.forEach((r, i) => {
     if (hitEx[i]) return;
     const bi = nearestIndex(beats, r.t);
-    if (bi < 0) return;
+    if (bi < 0 || !fin(r.offset_ms)) return;
     const cur = beatHit.get(bi);
     if (!cur || r.strength > cur.strength) beatHit.set(bi, { strength: r.strength, ms: (r.t - beats[bi]) * 1000 });
   });
