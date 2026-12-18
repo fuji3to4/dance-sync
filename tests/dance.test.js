@@ -48,3 +48,15 @@ test('all low_conf yields no hits, NaN tempo, no throw', () => {
   assert.ok(r.tempo.body_tempo_bpm.every(Number.isNaN));
   assert.ok(r.grid.body_speed.every(Number.isNaN));
 });
+
+test('detectHits reports the descending half-drop crossing, linearly interpolated', async () => {
+  const { detectHits } = await import('../src/core/dance-features.js');
+  const { DEFAULTS } = await import('../src/core/config.js');
+  const s = [0, 2, 2, 2, 1.5, 0.5, 0, 0];
+  const t = s.map((_, i) => i / 30);
+  const hits = detectHits(t, s, DEFAULTS);
+  assert.equal(hits.length, 1);
+  // prePeak 2, s_min 0 (first plateau sample, index 6) -> half level 1, crossed midway between idx 4 and 5.
+  assert.ok(Math.abs(hits[0].t - 4.5 / 30) < 1e-9, `t=${hits[0].t}`);
+  assert.ok(Math.abs(hits[0].strength - 2) < 1e-9);
+});

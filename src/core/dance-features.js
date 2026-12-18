@@ -22,43 +22,44 @@ const mag = (a, b, low) => a.map((x, i) => (low[i] || !isNum(x) || !isNum(b[i]) 
 
 /**
  * Local minima of body speed that follow a clear peak (キメ / hits).
- * On a plateau the hit is placed at its first sample (freeze onset).
+ * Hit time is the descending half-drop crossing (interpolated) between the pre-peak and the minimum.
  */
 export function detectHits(t, bodySpeed, cfg = DEFAULTS) {
   const s = bodySpeed;
   const n = s.length;
-  const hz = n > 1 ? (n - 1) / (t[n - 1] - t[0]) : cfg.grid_hz;
   const thr = percentile(s, cfg.hit_peak_percentile);
   if (!isNum(thr)) return [];
+  // Max of body_speed in [t_i - hit_pre_window_s, t_i); returns {v, k} (k = last index of the max).
   const prePeakAt = (i) => {
-    let m = -Infinity;
-    for (let k = i - 1; k >= 0 && t[k] >= t[i] - cfg.hit_pre_window_s - 1e-9; k--) if (isNum(s[k]) && s[k] > m) m = s[k];
-    return m;
+    let v = -Infinity, k = -1;
+    for (let q = i - 1; q >= 0 && t[q] >= t[i] - cfg.hit_pre_window_s - 1e-9; q--) if (isNum(s[q]) && s[q] > v) { v = s[q]; k = q; }
+    return { v, k };
   };
-  const hits = [], depths = [];
+  const hits = [];
   const EPS = 1e-9;
   for (let m = 1; m < n - 1; m++) {
     if (!isNum(s[m - 1]) || !isNum(s[m]) || !isNum(s[m + 1])) continue;
     if (!(s[m - 1] - s[m] > EPS) || !(s[m + 1] >= s[m] - EPS)) continue;   // first sample of a (plateau) minimum
-    const pp0 = prePeakAt(m);
-    if (!(pp0 > 0)) continue;
-    // Flat floor (freeze): savgol smearing makes the speed ramp down over several frames, so
-    // report the first sample of the plateau region at or below the ramp's midpoint (= freeze onset).
-    let i = m;
-    const flat = isNum(s[m + 2]) && s[m + 1] - s[m] <= 0.1 * pp0 && s[m + 2] - s[m] <= 0.1 * pp0;
-    if (flat) {
-      const level = s[m] + 0.5 * (pp0 - s[m]);
-      while (i > 0 && isNum(s[i - 1]) && s[i - 1] >= s[m] && s[i - 1] <= level) i--;
+    const { v: prePeak, k: pk } = prePeakAt(m);
+    if (!(prePeak > 0) || !(prePeak >= thr)) continue;
+    if (!(prePeak - s[m] >= cfg.hit_min_drop_ratio * prePeak)) continue;
+    // Hit time = first descending crossing of the half-drop level, linearly interpolated.
+    const half = (prePeak + s[m]) / 2;
+    let ht = NaN;
+    for (let k = pk + 1; k <= m; k++) {
+      if (!isNum(s[k])) break;
+      if (s[k] <= half) {
+        const a0 = s[k - 1], a1 = s[k];
+        ht = a0 === a1 ? t[k] : t[k - 1] + ((a0 - half) / (a0 - a1)) * (t[k] - t[k - 1]);
+        break;
+      }
     }
-    const prePeak = prePeakAt(i);
-    if (!(prePeak >= thr)) continue;
-    if (!(prePeak - s[i] >= cfg.hit_min_drop_ratio * prePeak)) continue;
-    const hit = { t: t[i], strength: prePeak - s[i] };
-    const depth = prePeak - s[m];   // competes on full dip depth, not on the onset sample's value
+    if (!isNum(ht)) continue;
+    const hit = { t: ht, strength: prePeak - s[m] };
     const last = hits[hits.length - 1];
     if (last && hit.t - last.t <= cfg.hit_min_interval_s + 1e-9) {
-      if (depth > depths[depths.length - 1] + 1e-9) { hits[hits.length - 1] = hit; depths[depths.length - 1] = depth; }
-    } else { hits.push(hit); depths.push(depth); }
+      if (hit.strength > last.strength + 1e-9) hits[hits.length - 1] = hit;
+    } else hits.push(hit);
   }
   return hits;
 }
