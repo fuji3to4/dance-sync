@@ -11,6 +11,7 @@ const MIME = {
   '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8', '.wasm': 'application/wasm',
   '.task': 'application/octet-stream', '.csv': 'text/csv; charset=utf-8',
+  '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.mp4': 'video/mp4',
 };
 
 const server = http.createServer(async (req, res) => {

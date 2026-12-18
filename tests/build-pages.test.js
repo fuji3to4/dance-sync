@@ -43,3 +43,26 @@ test('no root-absolute asset URLs in src/, dev/ or index.html', () => {
     assert.doesNotMatch(read(f), /['"`(]\/(src|node_modules|models|samples|styles)/, f);
   }
 });
+
+test('PWA: manifest and icons are shipped, relative, and referenced by index.html', () => {
+  const html = read('index.html');
+  assert.match(html, /<link rel="manifest" href="\.\/manifest\.webmanifest">/);
+  assert.match(html, /<link rel="apple-touch-icon" href="\.\/icons\/apple-touch-icon\.png">/);
+  for (const m of ['apple-mobile-web-app-capable', 'mobile-web-app-capable', 'theme-color']) assert.match(html, new RegExp(`<meta name="${m}"`), m);
+  assert.ok(covered('manifest.webmanifest') && covered('icons/apple-touch-icon.png'));
+  const man = JSON.parse(read('manifest.webmanifest'));
+  assert.equal(man.name, 'Dance Sync');
+  assert.equal(man.start_url, './');
+  assert.equal(man.scope, './');
+  assert.equal(man.display, 'standalone');
+  const sizes = man.icons.map((i) => i.sizes);
+  assert.ok(sizes.includes('192x192') && sizes.includes('512x512'));
+  for (const i of man.icons) {
+    assert.ok(i.src.startsWith('./'), `${i.src} is relative`);
+    const file = path.posix.normalize(i.src);
+    assert.ok(covered(file), `${file} is in the Pages build`);
+    const png = readFileSync(path.join(root, file));
+    assert.equal(png.readUInt32BE(16), Number(i.sizes.split('x')[0]), `${file} has the declared size`);
+  }
+  assert.equal(readFileSync(path.join(root, 'icons/apple-touch-icon.png')).readUInt32BE(16), 180);
+});

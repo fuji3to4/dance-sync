@@ -9,6 +9,7 @@ const NM = 'node_modules';
 /** Files and directories (repo-relative, posix) copied into _site. Directories are copied recursively. */
 export const PAGES_ENTRIES = [
   'index.html', 'styles.css', 'LICENSE', 'README.md',
+  'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   'src', 'examples', 'dev/smoke.html',
   `${NM}/mp4box/dist/mp4box.all.mjs`, `${NM}/mp4box/LICENSE`,
   `${NM}/fflate/esm/browser.js`, `${NM}/fflate/LICENSE`,
