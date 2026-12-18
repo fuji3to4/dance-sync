@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nearestRow, normalizeMax, beatLines, barBeatAt, containRect } from '../src/ui/viewer-helpers.js';
+import { nearestRow, normalizeMax, beatLines, barBeatAt, containRect, windowRange, valueAt, offsetLabel } from '../src/ui/viewer-helpers.js';
 
 test('nearestRow picks nearest by t', () => {
   const rows = [0, 0.1, 0.2, 0.5].map((t) => ({ t }));
@@ -32,4 +32,29 @@ test('barBeatAt uses last beat at or before t', () => {
 test('containRect letterboxes', () => {
   assert.deepEqual(containRect(200, 100, 100, 100), { x: 50, y: 0, w: 100, h: 100 });
   assert.deepEqual(containRect(100, 200, 100, 50), { x: 0, y: 75, w: 100, h: 50 });
+});
+
+test('windowRange follows t +-half and clamps to data range', () => {
+  assert.deepEqual(windowRange(20, 5, 0, 100), [15, 25]);
+  assert.deepEqual(windowRange(1, 5, 0, 100), [0, 10]);
+  assert.deepEqual(windowRange(99, 5, 0, 100), [90, 100]);
+  assert.deepEqual(windowRange(3, 5, 0, 4), [0, 4]);
+});
+
+test('valueAt interpolates linearly, skips null gaps', () => {
+  const t = [0, 1, 2], v = [0, 10, null];
+  assert.equal(valueAt(t, v, 0.5), 5);
+  assert.equal(valueAt(t, v, 1), 10);
+  assert.equal(valueAt(t, v, 1.5), null);
+  assert.equal(valueAt(t, v, -1), 0);
+  assert.equal(valueAt(t, v, 5), null);
+  assert.equal(valueAt([], [], 1), null);
+});
+
+test('offsetLabel formats signed ms, empty for NaN', () => {
+  assert.equal(offsetLabel(30), '+30ms');
+  assert.equal(offsetLabel(-12.4), '\u221212ms');
+  assert.equal(offsetLabel(0), '0ms');
+  assert.equal(offsetLabel(NaN), '');
+  assert.equal(offsetLabel(undefined), '');
 });

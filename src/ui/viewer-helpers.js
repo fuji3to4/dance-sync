@@ -49,3 +49,30 @@ export function containRect(boxW, boxH, vidW, vidH) {
   const w = vidW * s, h = vidH * s;
   return { x: (boxW - w) / 2, y: (boxH - h) / 2, w, h };
 }
+
+/** Visible x range [t-half, t+half] shifted/clamped into [min, max] (whole range if it is narrower). */
+export function windowRange(t, half, min, max) {
+  if (max - min <= 2 * half) return [min, max];
+  const lo = Math.max(min, Math.min(max - 2 * half, t - half));
+  return [lo, lo + 2 * half];
+}
+
+/** Linear interpolation of ys at x over ascending xs; null if outside the data or a neighbour is null/NaN. */
+export function valueAt(xs, ys, x) {
+  const n = xs.length;
+  if (!n || !fin(x) || x > xs[n - 1]) return null;
+  if (x <= xs[0]) return fin(ys[0]) ? ys[0] : null;
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (xs[m] <= x) lo = m; else hi = m; }
+  const a = ys[lo], b = ys[hi];
+  if (x === xs[lo]) return fin(a) ? a : null;
+  if (!fin(a) || !fin(b)) return null;
+  return a + ((b - a) * (x - xs[lo])) / (xs[hi] - xs[lo]);
+}
+
+/** "+30ms" / "\u221212ms" (true minus sign); '' when not finite. */
+export function offsetLabel(ms) {
+  if (!fin(ms)) return '';
+  const r = Math.round(ms);
+  return `${r > 0 ? '+' : r < 0 ? '\u2212' : ''}${Math.abs(r)}ms`;
+}
