@@ -151,7 +151,8 @@ export function pearson(a, b, mask) {
 }
 
 // r(k) = pearson(a[t], b[t-k]) over t where both samples and mask[t], mask[t-k] are usable.
-function corrAtLag(a, b, k, mask) {
+// Returns NaN when fewer than minPairs valid pairs overlap.
+function corrAtLag(a, b, k, mask, minPairs = 3) {
   const n = Math.min(a.length, b.length);
   const x = [], y = [];
   for (let t = 0; t < n; t++) {
@@ -161,15 +162,22 @@ function corrAtLag(a, b, k, mask) {
     if (!isNum(a[t]) || !isNum(b[s])) continue;
     x.push(a[t]); y.push(b[s]);
   }
+  if (x.length < minPairs) return NaN;
   return pearson(x, y);
 }
 
 export function xcorrLag(a, b, hz, maxLagS, mask) {
   const K = Math.round(maxLagS * hz);
+  // Minimum overlap per lag: at least 2K+1 pairs and half the masked samples, so a
+  // very short section cannot produce a spuriously high r by chance.
+  const n = Math.min(a.length, b.length);
+  let masked = 0;
+  for (let t = 0; t < n; t++) if (!mask || mask[t]) masked++;
+  const minPairs = Math.max(2 * K + 1, Math.ceil(masked / 2));
   const rs = new Map();
   let bestK = null, bestR = -Infinity;
   for (let k = -K; k <= K; k++) {
-    const r = corrAtLag(a, b, k, mask);
+    const r = corrAtLag(a, b, k, mask, minPairs);
     rs.set(k, r);
     if (isNum(r) && r > bestR) { bestR = r; bestK = k; }
   }
@@ -214,7 +222,18 @@ export function autocorrPeak(v, minLag, maxLag) {
     if (isMax && (bestLocal === null || x > vals.get(bestLocal))) bestLocal = l;
   }
   const lag = bestLocal ?? bestAll;
-  return lag === null ? { lag: NaN, r: NaN } : { lag, r: vals.get(lag) };
+  if (lag === null) return { lag: NaN, r: NaN };
+  // Parabolic interpolation around the peak gives a sub-sample (fractional) lag.
+  let off = 0;
+  const rm = vals.get(lag - 1), rp = vals.get(lag + 1), r0 = vals.get(lag);
+  if (isNum(rm) && isNum(rp)) {
+    const den = rm - 2 * r0 + rp;
+    if (den < 0) {
+      off = (0.5 * (rm - rp)) / den;
+      if (Math.abs(off) > 0.5) off = 0;
+    }
+  }
+  return { lag: lag + off, r: r0 };
 }
 
 // Centered rolling median ignoring NaN; window shrinks at the array edges.

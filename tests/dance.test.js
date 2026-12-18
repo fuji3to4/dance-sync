@@ -43,6 +43,12 @@ test('1 Hz vertical bobbing gives ~120 bpm body tempo', () => {
   assert.ok(Math.abs(r.stats.median_body_tempo_bpm - 120) <= 3);
 });
 
+test('body tempo is not quantized to integer-lag BPM (107.7 bpm)', () => {
+  const r = run(20, (t) => ({ hip: [320, 300 + 30 * Math.sin(2 * Math.PI * (107.7 / 120) * t)], torso: TORSO }));
+  const m = median(r.tempo.body_tempo_bpm);
+  assert.ok(Math.abs(m - 107.7) <= 1, `median ${m}`);
+});
+
 test('all low_conf yields no hits, NaN tempo, no throw', () => {
   const r = run(8, () => null);
   assert.deepEqual(r.hits, []);

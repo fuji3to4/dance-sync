@@ -162,3 +162,20 @@ test('summary.audio.container_offset_s from audio.containerOffset (null when abs
   inp.audio.containerOffset = -0.021;
   assert.equal(recompute(inp).summary.audio.container_offset_s, -0.021);
 });
+
+test('trailing 1-beat section has empty xcorr (overlap too short)', () => {
+  const bs = beatsEvery(0.5, 8);
+  const r = recompute(build({ beats: bs }));
+  const last = r.sections[r.sections.length - 1];
+  assert.equal(last.n_beats, 1);
+  assert.ok(Number.isNaN(last.xcorr_energy_rms_r) && Number.isNaN(last.xcorr_energy_rms_lag_ms));
+  assert.ok(Number.isFinite(r.sections[0].xcorr_energy_rms_r));
+});
+
+test('hit far outside the beat range gets no bar/beat_in_bar', () => {
+  const bs = beatsEvery(0.5, 8);
+  const r = recompute(build({ beats: bs, hits: [{ t: 3.01, strength: 1 }, { t: 15, strength: 1 }] }));
+  assert.ok(Number.isFinite(r.hits[0].bar));
+  assert.ok(Number.isNaN(r.hits[1].offset_ms));
+  assert.ok(Number.isNaN(r.hits[1].bar) && Number.isNaN(r.hits[1].beat_in_bar));
+});

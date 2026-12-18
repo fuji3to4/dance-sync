@@ -101,6 +101,23 @@ test('xcorrLag positive lag when a is delayed b', () => {
   assert.ok(Number.isNaN(bad.r) && Number.isNaN(bad.lag));
 });
 
+test('xcorrLag needs a minimum overlap (short noise mask gives NaN)', () => {
+  const hz = 30;
+  let s = 7;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const a = Array.from({ length: 300 }, rnd), b = Array.from({ length: 300 }, rnd);
+  const short = a.map((_, i) => i >= 100 && i < 115);
+  const r15 = xcorrLag(a, b, hz, 0.5, short);
+  assert.ok(Number.isNaN(r15.r) && Number.isNaN(r15.lag));
+  const long = a.map((_, i) => i >= 100 && i < 160);
+  assert.ok(Number.isFinite(xcorrLag(a, b, hz, 0.5, long).r));
+});
+
+test('autocorrPeak returns a fractional lag via parabolic interpolation', () => {
+  const v = Array.from({ length: 600 }, (_, i) => Math.sin((2 * Math.PI * i) / 16.7));
+  near(autocorrPeak(v, 5, 40).lag, 16.7, 0.15);
+});
+
 test('circularStats', () => {
   const c = circularStats([0.1, 0.1, 0.1]);
   near(c.R, 1, 1e-9);
@@ -112,7 +129,7 @@ test('circularStats', () => {
 test('autocorrPeak finds period', () => {
   const v = Array.from({ length: 300 }, (_, i) => Math.sin((2 * Math.PI * i) / 15));
   const p = autocorrPeak(v, 5, 40);
-  assert.equal(p.lag, 15);
+  near(p.lag, 15, 0.1);
   assert.ok(p.r > 0.9);
 });
 

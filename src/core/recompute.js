@@ -78,7 +78,7 @@ export function recompute({ dance, audio, meta = {}, settings = {}, videoInfo = 
   const incHits = hitsIn.filter((_, i) => !hitEx[i]);
   const incStats = hitBeatStats(incHits, beats, cfg.hit_include_half_beats);
   const hitRows = allStats.rows.map((r, i) => {
-    const bi = nearestIndex(beats, r.t);
+    const bi = fin(r.offset_ms) ? nearestIndex(beats, r.t) : -1; // far-outside hits get no beat labels
     return {
       ...r,
       bar: bi < 0 ? NaN : labels[bi].bar,
