@@ -52,6 +52,8 @@ const TEMPLATE = `
   </div>
 </section>`;
 
+const SAMPLE_NAME = 'demo_dance.mp4';
+
 const CURRENT = [
   ['barbeat', '小節:拍'], ['motion_energy', 'motion_energy'], ['body_speed', 'body_speed'],
   ['l_wrist_speed', '左手首の速さ'], ['r_wrist_speed', '右手首の速さ'], ['extension', 'extension'],
@@ -169,15 +171,10 @@ export function mountViewerView(root, { getResultsDir = async () => null } = {})
     Object.assign(state, { sink, folder, inputs: inp, pendingDownbeat: undefined });
     state.result = recompute({ ...inp });
     state.lastSummary = state.result.summary;
-    const warn = $('viewer-warn');
-    const vname = inp.meta?.source_file_name;
-    warn.hidden = !(videoFile && vname && videoFile.name !== vname);
-    if (!warn.hidden) warn.textContent = `選んだ動画（${videoFile.name}）は、この結果の動画（${vname}）と名前が違います`;
-    if (video.dataset.url) URL.revokeObjectURL(video.dataset.url);
-    delete video.dataset.url;
     $('viewer-save-status').textContent = '';
-    if (videoFile) { video.dataset.url = URL.createObjectURL(videoFile); video.src = video.dataset.url; }
-    else { video.pause(); video.removeAttribute('src'); video.load(); }
+    // The bundled sample's video ships with the app, so it opens without picking a file.
+    if (!videoFile && inp.meta?.source_file_name === SAMPLE_NAME) videoFile = await fetchSample();
+    attachVideo(videoFile, inp.meta);
     $('viewer-main').hidden = false;
     $('viewer-offset').value = String(inp.meta?.audio_offset_ms ?? 0);
     charts?.destroy();
@@ -187,9 +184,38 @@ export function mountViewerView(root, { getResultsDir = async () => null } = {})
     renderSummary();
     renderDownbeat();
     refresh();
-    status(videoFile ? `${folder} を開きました` : `${folder} を開きました。動画を選ぶと再生できます`);
+    status(videoFile ? `${folder} を開きました` : `${folder} を開きました。上の「動画」で元の動画ファイルを選ぶと再生できます`);
     log('opened', folder);
   }
+
+  /** Show `videoFile` (or nothing) in the player; warn when its name differs from the analysed video's. */
+  function attachVideo(videoFile, meta) {
+    const warn = $('viewer-warn');
+    const vname = meta?.source_file_name;
+    warn.hidden = !(videoFile && vname && videoFile.name !== vname);
+    if (!warn.hidden) warn.textContent = `選んだ動画（${videoFile.name}）は、この結果の動画（${vname}）と名前が違います`;
+    if (video.dataset.url) URL.revokeObjectURL(video.dataset.url);
+    delete video.dataset.url;
+    if (videoFile) { video.dataset.url = URL.createObjectURL(videoFile); video.src = video.dataset.url; }
+    else { video.pause(); video.removeAttribute('src'); video.load(); }
+  }
+
+  async function fetchSample() {
+    try {
+      const res = await fetch(new URL('../../examples/demo_dance.mp4', import.meta.url));
+      if (!res.ok) return null;
+      return new File([await res.blob()], SAMPLE_NAME, { type: 'video/mp4' });
+    } catch { return null; }
+  }
+
+  // Picking a video after a result is already open attaches it to that result.
+  $('viewer-video-input').addEventListener('change', () => {
+    const file = $('viewer-video-input').files[0];
+    if (!file || !state.folder) return;
+    attachVideo(file, state.inputs?.meta);
+    refresh();
+    status(`${state.folder} に動画（${file.name}）を読み込みました`);
+  });
 
   function seek(t) { video.currentTime = Math.max(0, t); refresh(); }
 
