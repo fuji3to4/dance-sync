@@ -163,6 +163,18 @@ test('summary.audio.container_offset_s from audio.containerOffset (null when abs
   assert.equal(recompute(inp).summary.audio.container_offset_s, -0.021);
 });
 
+test('summary.audio.video_audio_decode records the decode path; music without video audio -> align_warning', () => {
+  const inp = build({ beats: beatsEvery(0.5) });
+  assert.equal(recompute(inp).summary.audio.video_audio_decode, null);
+  inp.audio.decode = { path: 'adts', codec: 'mp4a.40.2', sample_rate: 44100, media_time_samples: 1024,
+    decoder_trimmed_samples: 0, priming_trim_samples: 1024 };
+  assert.deepEqual(recompute(inp).summary.audio.video_audio_decode, inp.audio.decode);
+  // video audio failed to decode, music file used unaligned
+  inp.audio.source = 'file'; inp.audio.alignR = null; inp.audio.alignOffset = null;
+  inp.audio.decode = { path: null, codec: 'apac', error: 'x' };
+  assert.equal(recompute(inp).summary.audio.align_warning, true);
+});
+
 test('trailing 1-beat section has empty xcorr (overlap too short)', () => {
   const bs = beatsEvery(0.5, 8);
   const r = recompute(build({ beats: bs }));

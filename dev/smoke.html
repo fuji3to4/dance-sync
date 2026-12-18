@@ -50,7 +50,8 @@ import { DEFAULTS } from '../src/core/config.js';
 import { loadEssentia } from '../src/audio/essentia-loader.js';
 import { analyzeVideo } from '../src/pipeline/analyze-video.js';
 import { exactFrames, demuxMp4 } from '../src/video/frame-source.js';
-import { decodeToMono44k } from '../src/audio/audio-decode.js';
+import { decodeVideoAudio } from '../src/audio/video-audio.js';
+import { probeMedia } from '../src/video/frame-source.js';
 import { writeResult } from '../src/io/results.js';
 import { MemorySink } from '../src/io/sinks.js';
 import { PoseLandmarker } from '@mediapipe/tasks-vision';
@@ -60,6 +61,9 @@ const CSVS = ['landmarks_raw.csv', 'frames.csv', 'beats.csv', 'hits.csv', 'secti
 const settings = { ...DEFAULTS, mode: 'exact', model: 'lite', delegate: 'CPU' };
 const meta = { title: 'smoke', genre: '', dancer: '', self: 'self', take: '1', source: 'self', notes: '',
   music_file: '', audio_offset_ms: 0, downbeat_time: null };
+
+// Console access for A/B checks: await smoke.compareAudio($('file').files[0]) etc.
+window.smoke = { decodeVideoAudio, probeMedia, compareAudio, firstClick, file: () => $('file').files[0] };
 
 window.addEventListener('error', (e) => fail(e.error ?? e.message));
 window.addEventListener('unhandledrejection', (e) => fail(e.reason));
@@ -140,23 +144,59 @@ async function runTwice(file) {
   $('run').disabled = false;
 }
 
-// Diagnostic for the container-offset assumption: decodeAudioData output length vs. the audio
+// Diagnostic for the container-offset assumption: decoded length per decode path vs. the audio
 // track's full media duration (no priming trim) and its edit-list duration (trimmed).
 async function audioTiming(file) {
-  const buf = await file.arrayBuffer();
-  const dm = demuxMp4(buf);
+  const dm = demuxMp4(await file.arrayBuffer());
   if (!dm.hasAudio) return { has_audio: false };
-  const decoded = (await decodeToMono44k(buf)).length / 44100;
   const t = dm.audioTrack;
   const edits = (t.edits ?? []).filter((e) => e.media_time !== -1);
+  let ab = null;
+  try { ab = await compareAudio(file); } catch (e) { ab = { error: String(e?.message ?? e) }; }
   return {
     has_audio: true,
+    audio_codec: dm.audioCodec,
     container_offset_s: dm.audioContainerOffset,
-    decoded_s: decoded,
     track_media_s: t.samples_duration / t.timescale,
     track_edited_s: edits.length ? edits.reduce((acc, e) => acc + e.segment_duration, 0) / t.movie_timescale : null,
     audio_edits: t.edits ?? null,
+    decode_paths: ab,
   };
+}
+
+// Time (s) of the first sample whose |amplitude| exceeds `thr` (click detection), or null.
+function firstClick(mono, thr = 0.1) {
+  for (let i = 0; i < mono.length; i++) if (Math.abs(mono[i]) > thr) return i / 44100;
+  return null;
+}
+
+// Decode the video audio with both paths ('adts' and 'whole') and compare them sample by sample.
+async function compareAudio(file) {
+  const media = await probeMedia(file);
+  const res = {};
+  for (const mode of ['adts', 'whole']) {
+    try {
+      const r = await decodeVideoAudio(file, media, { mode });
+      const { mono, ...info } = r;
+      res[mode] = { ...info, length: mono.length, decoded_s: mono.length / 44100, first_click_s: firstClick(mono), mono };
+    } catch (e) {
+      res[mode] = { error: String(e?.message ?? e) };
+    }
+  }
+  const a = res.adts.mono, w = res.whole.mono;
+  if (a && w) {
+    const n = Math.min(a.length, w.length);
+    let maxDiff = 0, firstDiff = -1;
+    for (let i = 0; i < n; i++) {
+      const d = Math.abs(a[i] - w[i]);
+      if (d > maxDiff) maxDiff = d;
+      if (d !== 0 && firstDiff < 0) firstDiff = i;
+    }
+    res.compare = { compared: n, length_diff: a.length - w.length, max_abs_diff: maxDiff, first_diff_index: firstDiff,
+      identical_overlap: maxDiff === 0 };
+  }
+  delete res.adts.mono; delete res.whole.mono;
+  return res;
 }
 
 // Draw the first detected frame (normally frame 0) with its target skeleton.

@@ -162,6 +162,7 @@ export function recompute({ dance, audio, meta = {}, settings = {}, videoInfo = 
       align_offset_s: audio?.alignOffset ?? null,
       align_r: audio?.alignR ?? null,
       container_offset_s: audio?.containerOffset ?? null,
+      video_audio_decode: audio?.decode ?? null,
       align_warning: audio?.source === 'file' && (audio.alignR == null || audio.alignR < cfg.align_weak_r),
     },
     dance: {

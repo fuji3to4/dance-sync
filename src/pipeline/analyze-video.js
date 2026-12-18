@@ -8,6 +8,7 @@ import { alignOffset } from '../core/align.js';
 import { recompute } from '../core/recompute.js';
 import { analyzeAudio, onsetEnvelope } from '../audio/audio-analysis.js';
 import { decodeToMono44k } from '../audio/audio-decode.js';
+import { decodeVideoAudio, audioModeFromUrl, AudioCodecError } from '../audio/video-audio.js';
 import { probeMedia, exactFrames, previewFrames, UnsupportedVideoError } from '../video/frame-source.js';
 import { createPoseRunner } from '../video/pose-runner.js';
 import { VERSIONS } from '../versions.js';
@@ -23,7 +24,7 @@ function emptyAudio() {
   const frames = { t: [] };
   for (const c of AUDIO_COLS) frames[c] = [];
   return { source: 'video', bpm: null, beatConfidence: null, beats: [], key: null, scale: null,
-    keyStrength: null, alignOffset: null, alignR: null, containerOffset: 0, frames };
+    keyStrength: null, alignOffset: null, alignR: null, containerOffset: 0, decode: null, frames };
 }
 
 // Shift every time of an analyzeAudio result (beats, frames.t) by `offset` seconds.
@@ -31,25 +32,43 @@ function shifted(m, offset) {
   return { ...m, beats: m.beats.map((b) => b + offset), frames: { ...m.frames, t: m.frames.t.map((t) => t + offset) } };
 }
 
+// How the video's audio was decoded (kept in audio.json / summary.json for reproducibility).
+function decodeInfo(r) {
+  if (r.path === 'adts') {
+    return { path: 'adts', codec: r.codec, sample_rate: r.sampleRate, media_time_samples: r.mediaTime,
+      decoder_trimmed_samples: r.decoderTrimmed, priming_trim_samples: r.trim };
+  }
+  return { path: r.path, codec: r.codec, ...(r.fallbackReason ? { fallback_reason: r.fallbackReason } : {}) };
+}
+
 /**
- * Video audio: decoded only if the container has an audio track (decode failures propagate).
- * Times from the decoded audio are shifted by the container offset so audio t=0 matches video t=0.
+ * Video audio: decoded only if the container has an audio track (see src/audio/video-audio.js;
+ * ?audio=whole forces the old whole-file decode for A/B checks). Decode failures propagate, except
+ * when a music file is given: then the music is used unaligned (alignOffset null -> align_warning).
+ * Times from the decoded audio are shifted by the container offset so audio t=0 matches video t=0
+ * (both decode paths deliver index 0 = after the edit-list media_time trim, as the offset assumes).
  * Music file: aligned to the video audio; video time = musicTime + alignOffset (container offset included).
  */
 async function analyzeAudioTrack({ file, musicFile, media, essentia, cfg }) {
-  let videoMono = null;
+  let videoMono = null, decode = null;
   if (media.hasAudio) {
     try {
-      videoMono = await decodeToMono44k(await file.arrayBuffer());
+      const r = await decodeVideoAudio(file, media, { mode: audioModeFromUrl() });
+      videoMono = r.mono;
+      decode = decodeInfo(r);
     } catch (e) {
-      throw new Error(`音声トラックを読み込めませんでした: ${e?.message ?? e}`, { cause: e });
+      const err = e instanceof AudioCodecError ? e
+        : new Error(`音声トラックを読み込めませんでした: ${e?.message ?? e}`, { cause: e });
+      if (!musicFile) throw err;
+      console.warn('[analyze] video audio not decodable; music file used without alignment', err, err.detail ?? '');
+      decode = { path: null, codec: media.audioCodec ?? null, error: `${err.message}${err.detail ? ` (${err.detail})` : ''}` };
     }
   }
   const containerOffset = media.audioContainerOffset;
   if (!musicFile) {
     if (!videoMono) return emptyAudio();
     return { source: 'video', ...shifted(analyzeAudio(essentia, videoMono, cfg), containerOffset),
-      alignOffset: null, alignR: null, containerOffset };
+      alignOffset: null, alignR: null, containerOffset, decode };
   }
   const musicMono = await decodeToMono44k(await musicFile.arrayBuffer());
   let offset = 0, alignOff = null, alignR = null;
@@ -62,7 +81,8 @@ async function analyzeAudioTrack({ file, musicFile, media, essentia, cfg }) {
     alignR = Number.isFinite(a.r) ? a.r : null;
   }
   return { source: 'file', ...shifted(analyzeAudio(essentia, musicMono, cfg), offset),
-    alignOffset: alignOff, alignR, containerOffset: alignOff !== null ? containerOffset : 0 }; // 0 unless it was actually applied
+    alignOffset: alignOff, alignR, containerOffset: alignOff !== null ? containerOffset : 0, // 0 unless it was actually applied
+    decode };
 }
 
 // Hidden but attached <video>: detached or display:none elements may not fire requestVideoFrameCallback.

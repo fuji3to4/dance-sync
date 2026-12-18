@@ -30,12 +30,54 @@ function codecDescription(trak) {
   return undefined;
 }
 
+// Find the AudioSpecificConfig (DecoderSpecificInfo, descriptor tag 5) inside an mp4a sample entry.
+// ISO mp4: entry.esds; QuickTime .mov (sound description v1): entry.wave.esds (or wave in entry.boxes).
+function aacAsc(entry) {
+  const wave = entry?.wave ?? entry?.boxes?.find((b) => b.type === 'wave');
+  const esds = entry?.esds ?? wave?.esds ?? wave?.boxes?.find((b) => b.type === 'esds');
+  const find = (d, depth = 0) => {
+    if (!d || depth > 4) return null;
+    if (d.tag === 5 && d.data?.length) return d.data;
+    for (const c of d.descs ?? []) { const r = find(c, depth + 1); if (r) return r; }
+    return null;
+  };
+  const data = find(esds?.esd);
+  return data ? new Uint8Array(data) : null;
+}
+
+/**
+ * Audio track selection. Sound tracks = handler 'soun' with samples (mp4box lists only some codecs
+ * in movie.audioTracks; QuickTime lpcm/sowt/ALAC/AMR come back as 'metadata', so check the hdlr).
+ * Prefers the first AAC (mp4a.40.*) track, whose samples can be repackaged as ADTS (src/audio/adts.js);
+ * otherwise the first sound track. null if there is none.
+ * @returns {{track:object, samples:object[], aac:{track:object, samples:object[], asc:Uint8Array}|null}|null}
+ */
+function pickAudio(file, movie) {
+  const sound = [];
+  for (const t of movie.tracks ?? []) {
+    const trak = file.getTrackById(t.id);
+    if (trak?.mdia?.hdlr?.handler !== 'soun' && !movie.audioTracks.includes(t)) continue;
+    const samples = trak?.samples ?? [];
+    if (samples.length) sound.push({ track: t, samples, trak });
+  }
+  if (!sound.length) return null;
+  for (const s of sound) {
+    if (!String(s.track.codec).startsWith('mp4a.40.')) continue;
+    const asc = aacAsc(s.trak.mdia.minf.stbl.stsd.entries[0]);
+    if (asc) return { track: s.track, samples: s.samples, aac: { track: s.track, samples: s.samples, asc } };
+  }
+  return { track: sound[0].track, samples: sound[0].samples, aac: null };
+}
+
 /**
  * Parse an mp4/mov buffer and pick the first video track.
  * @param {ArrayBuffer} buffer whole file
  * @returns {{info: {width:number,height:number,duration:number,codec:string,rotation:0|90|180|270}, track: object, samples: object[],
  *   description: Uint8Array|undefined, codedWidth: number, codedHeight: number, minCts: number,
- *   hasAudio: boolean, audioTrack: object|null, audioContainerOffset: number}}
+ *   hasAudio: boolean, audioTrack: object|null, audioCodec: string|null,
+ *   aac: {track:object, samples:object[], asc:Uint8Array}|null, audioContainerOffset: number}}
+ *   hasAudio: any sound track with samples (whatever its codec). audioTrack: the AAC track if there is
+ *   one (= aac.track), else the first sound track. aac: set when that track is AAC with an ASC.
  *   audioContainerOffset: seconds to add to times measured from the first audio sample to get video time.
  */
 export function demuxMp4(buffer) {
@@ -57,9 +99,10 @@ export function demuxMp4(buffer) {
   if (!samples.length) throw new UnsupportedVideoError('video track has no samples');
 
   const minCtsOf = (ss) => ss.reduce((m, x) => Math.min(m, x.cts), Infinity);
-  const audioTrack = movie.audioTracks[0] ?? null;
-  const audioSamples = audioTrack ? file.getTrackById(audioTrack.id).samples ?? [] : [];
-  const hasAudio = audioSamples.length > 0;
+  const audio = pickAudio(file, movie);
+  const hasAudio = audio !== null;
+  const audioTrack = audio?.track ?? null;
+  const audioSamples = audio?.samples ?? [];
 
   let minCts = Infinity, maxEnd = -Infinity;
   for (const s of samples) {
@@ -77,7 +120,9 @@ export function demuxMp4(buffer) {
     info: { width, height, duration: (maxEnd - minCts) / track.timescale, codec: track.codec, rotation },
     track, samples, description: codecDescription(trak), codedWidth, codedHeight, minCts,
     hasAudio,
-    audioTrack: hasAudio ? audioTrack : null,
+    audioTrack,
+    audioCodec: audioTrack?.codec ?? null,
+    aac: audio?.aac ?? null,
     audioContainerOffset: audioContainerOffset(
       { track, firstCts: minCts },
       hasAudio ? { track: audioTrack, firstCts: minCtsOf(audioSamples) } : null,
@@ -109,12 +154,17 @@ async function assertDecodable(dm) {
  * Demux and (in a browser) check that the video track is decodable, so unsupported files fail
  * before audio analysis and model loading.
  * @param {Blob} file
- * @returns {Promise<{info, hasAudio:boolean, audioContainerOffset:number}>}
+ * @returns {Promise<{info, hasAudio:boolean, audioCodec:string|null,
+ *   aac:{track:object, samples:{offset:number,size:number}[], asc:Uint8Array}|null, audioContainerOffset:number}>}
+ *   aac: what src/audio/video-audio.js needs to decode the AAC track as ADTS (byte ranges in `file`).
  */
 export async function probeMedia(file) {
   const dm = demuxMp4(await file.arrayBuffer());
   if (typeof VideoDecoder !== 'undefined') await assertDecodable(dm);
-  return { info: dm.info, hasAudio: dm.hasAudio, audioContainerOffset: dm.audioContainerOffset };
+  const aac = dm.aac && { track: dm.aac.track, asc: dm.aac.asc,
+    samples: dm.aac.samples.map((s) => ({ offset: s.offset, size: s.size })) };
+  return { info: dm.info, hasAudio: dm.hasAudio, audioCodec: dm.audioCodec, aac,
+    audioContainerOffset: dm.audioContainerOffset };
 }
 
 /** @param {Blob} file @returns {Promise<{width,height,duration,codec,rotation}>} */
