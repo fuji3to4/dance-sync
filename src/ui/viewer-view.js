@@ -26,10 +26,12 @@ const TEMPLATE = `
   <p id="viewer-warn" class="viewer-warn" hidden></p>
   <div id="viewer-main" hidden>
     <div class="viewer-top">
-      <div class="viewer-video"><video id="viewer-video" controls playsinline></video><canvas id="viewer-overlay"></canvas></div>
+      <div class="viewer-left">
+        <div class="viewer-video"><video id="viewer-video" controls playsinline></video><canvas id="viewer-overlay"></canvas></div>
+        <div id="viewer-charts"></div>
+      </div>
       <div class="viewer-side">
         <h3>現在値</h3><table id="viewer-current"></table>
-        <h3>サマリー</h3><table id="viewer-summary"></table>
         <h3>補正</h3>
         <div class="viewer-correct">
           <label>ずれ補正(ms) <input type="number" id="viewer-offset" step="10"></label>
@@ -38,9 +40,9 @@ const TEMPLATE = `
           <button type="button" id="viewer-recompute">再計算して保存</button>
           <span id="viewer-save-status"></span>
         </div>
+        <details class="viewer-summary-box"><summary>サマリー（この動画全体の指標）</summary><table id="viewer-summary"></table></details>
       </div>
     </div>
-    <div id="viewer-charts"></div>
   </div>
 </section>`;
 
