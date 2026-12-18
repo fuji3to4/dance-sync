@@ -5,7 +5,7 @@ import { FakeDir } from './helpers/fake-fs.js';
 import { DirSink } from '../src/io/sinks.js';
 import { hasResult, rebuildIndex } from '../src/io/results.js';
 import { parseCSV } from '../src/core/csv.js';
-import { listResults, deleteResult, zipResults, readIndexBytes, INDEX_FILE } from '../src/io/store.js';
+import { listResults, deleteResult, zipResults, readIndexBytes, removeIncompleteResults, INDEX_FILE } from '../src/io/store.js';
 import { openResultsDir, ensurePersisted, storageStatus, RESULTS_DIR } from '../src/io/opfs.js';
 
 async function put(sink, folder, title, extra = {}) {
@@ -135,4 +135,24 @@ test('deleteResult rebuilds the index through the given sink', async () => {
   const spy = { listDirs: () => sink.listDirs(), readText: (p) => sink.readText(p), writeText: async (p, t) => { writes.push(p); await sink.writeText(p, t); } };
   await deleteResult(dir, 'old', spy);
   assert.deepEqual(writes, [INDEX_FILE]);
+});
+
+test('removeIncompleteResults: drops interrupted result folders (no meta.json, only our files or empty), keeps the rest', async () => {
+  const { dir, sink } = await setup();
+  await dir.getDirectoryHandle('empty_run', { create: true });                  // interrupted before any file was committed
+  await sink.writeText('partial/landmarks_raw.csv', 'x');                        // interrupted mid-write
+  await sink.writeText('partial/frames.csv', 'x');
+  await sink.writeText('half/summary.json', '{}');                               // summary written, meta.json (last) missing
+  await sink.writeText('mine/notes.txt', 'keep me');                             // not ours: never deleted
+  await dir.getDirectoryHandle('busy', { create: true });                        // being written by the current run
+  const removed = await removeIncompleteResults(dir, { keep: ['busy'] });
+  assert.deepEqual(removed.sort(), ['empty_run', 'half', 'partial']);
+  assert.deepEqual((await sink.listDirs()).sort(), ['busy', 'mine', 'new', 'notresult', 'old']);
+  assert.deepEqual((await listResults(dir)).map((r) => r.folder), ['new', 'old']);
+});
+
+test('listResults ignores a folder whose meta.json (written last) is missing', async () => {
+  const { dir, sink } = await setup();
+  await sink.writeText('half/summary.json', JSON.stringify({ meta: {} }));
+  assert.deepEqual((await listResults(dir)).map((r) => r.folder).sort(), ['new', 'old']);
 });

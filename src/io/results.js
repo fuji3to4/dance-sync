@@ -1,10 +1,12 @@
 // Result folder writing/loading. dance/audio/meta JSON are the inputs for recompute().
 import { toCSV, parseCSV } from '../core/csv.js';
 
-const F = {
+/** File names of one result folder; meta.json is written last, so its presence marks a complete result. */
+export const RESULT_FILES = Object.freeze({
   landmarks: 'landmarks_raw.csv', frames: 'frames.csv', beats: 'beats.csv', hits: 'hits.csv',
   sections: 'sections.csv', summary: 'summary.json', dance: 'dance.json', audio: 'audio.json', meta: 'meta.json',
-};
+});
+const F = RESULT_FILES;
 const INDEX = 'all_videos_summary.csv';
 
 export function landmarkRows(frames) {

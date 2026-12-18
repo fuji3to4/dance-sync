@@ -1,6 +1,6 @@
 // Operations on a results directory handle (OPFS or a picked folder): list, delete, zip, read the index.
 import { DirSink } from './sinks.js';
-import { rebuildIndex } from './results.js';
+import { rebuildIndex, RESULT_FILES } from './results.js';
 
 export const INDEX_FILE = 'all_videos_summary.csv';
 
@@ -30,7 +30,7 @@ async function* walk(dir, prefix = '') {
 export async function listResults(dir) {
   const out = [];
   for await (const [name, h] of dir.entries()) {
-    if (h.kind !== 'directory' || !(await fileIn(h, 'summary.json'))) continue;
+    if (h.kind !== 'directory' || !(await fileIn(h, 'summary.json')) || !(await fileIn(h, RESULT_FILES.meta))) continue;
     let files = 0, bytes = 0, modified = 0;
     for await (const [, fh] of walk(h)) {
       const f = await fh.getFile();
@@ -41,6 +41,30 @@ export async function listResults(dir) {
     out.push({ folder: name, title, modified, files, bytes });
   }
   return out.sort((a, b) => b.modified - a.modified || (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0));
+}
+
+const OUR_FILES = new Set(Object.values(RESULT_FILES));
+
+/**
+ * Delete result folders left by an interrupted analysis: no meta.json (written last) and nothing but our own
+ * result files (or empty). Folders holding anything else are never touched. Use on app-owned storage (OPFS) only.
+ * @param {{keep?: string[]}} opts folders to leave alone (e.g. the one the current run is writing)
+ * @returns {Promise<string[]>} removed folder names
+ */
+export async function removeIncompleteResults(dir, { keep = [] } = {}) {
+  const skip = new Set(keep);
+  const doomed = [];
+  for await (const [name, h] of dir.entries()) {
+    if (h.kind !== 'directory' || skip.has(name)) continue;
+    let complete = false, foreign = false;
+    for await (const [child, ch] of h.entries()) {
+      if (child === RESULT_FILES.meta) complete = true;
+      if (ch.kind !== 'file' || !OUR_FILES.has(child)) foreign = true;
+    }
+    if (!complete && !foreign) doomed.push(name);
+  }
+  for (const name of doomed) await dir.removeEntry(name, { recursive: true });
+  return doomed;
 }
 
 /** Remove a result folder and rebuild all_videos_summary.csv (written through `sink`). Throws if the folder does not exist. */

@@ -3,6 +3,7 @@ import { analyzeVideo } from '../pipeline/analyze-video.js';
 import { loadEssentia } from '../audio/essentia-loader.js';
 import { DirSink, ZipSink } from '../io/sinks.js';
 import { resultsSink } from '../io/opfs.js';
+import { removeIncompleteResults } from '../io/store.js';
 import { writeResult, hasResult, rebuildIndex } from '../io/results.js';
 import { sanitizeName, uniqueName } from '../core/naming.js';
 import { DEFAULTS } from '../core/config.js';
@@ -184,6 +185,10 @@ export function mountBatchView(root, { onResult = () => {}, getResultsDir = asyn
       ...DEFAULTS, mode: $('set-mode').value, model: $('set-model').value, delegate: $('set-delegate').value,
     };
     const skip = $('set-skip').checked;
+    // Browser storage is app-owned: clear folders of earlier interrupted runs so names are not taken by empty leftovers.
+    if (sink === browserSink) {
+      try { await removeIncompleteResults(await getResultsDir()); } catch (e) { console.warn('[batch] cleanup failed', e); }
+    }
     const preDirs = sink instanceof DirSink ? await sink.listDirs() : [];
     const alloc = makeAllocator(preDirs);
     const readMeta = async (f) => {

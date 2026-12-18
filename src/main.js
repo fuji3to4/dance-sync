@@ -1,7 +1,9 @@
 import { mountBatchView } from './ui/batch-view.js';
 import { mountViewerView } from './ui/viewer-view.js';
 import { mountStoragePanel, notifyStorageChanged } from './ui/storage-panel.js';
-import { openResultsDir } from './io/opfs.js';
+import { openResultsDir, resultsSink } from './io/opfs.js';
+import { removeIncompleteResults } from './io/store.js';
+import { rebuildIndex } from './io/results.js';
 
 const tabs = [...document.querySelectorAll('[data-tab]')];
 function show(name) {
@@ -11,7 +13,18 @@ function show(name) {
 for (const t of tabs) t.addEventListener('click', () => show(t.dataset.tab));
 
 // Results are stored in the browser (OPFS, dance-sync-results/) by default; null when unavailable.
-const resultsDir = openResultsDir();
+// Folders left by an analysis interrupted mid-write (reload, closed tab) are removed before anything lists them.
+const resultsDir = openResultsDir().then(async (dir) => {
+  if (!dir) return dir;
+  try {
+    const removed = await removeIncompleteResults(dir);
+    if (removed.length) {
+      console.info('[storage] removed incomplete results', removed);
+      await rebuildIndex(resultsSink(dir));
+    }
+  } catch (e) { console.warn('[storage] cleanup failed', e); }
+  return dir;
+});
 const getResultsDir = () => resultsDir;
 
 mountStoragePanel(document.getElementById('storage-root'), { getResultsDir });
