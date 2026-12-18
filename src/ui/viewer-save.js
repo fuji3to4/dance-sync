@@ -5,11 +5,12 @@ import { writeResult, rebuildIndex } from '../io/results.js';
 /**
  * New meta for a correction. downbeat_time lives on the corrected (video) timeline, so when the
  * offset changes any staged or stored downbeat is shifted by the offset delta to keep the same
- * musical beat as bar 1. `stagedDownbeat` undefined = not staged.
+ * musical beat as bar 1. A blank or non-numeric offset throws (never silently becomes 0). `stagedDownbeat` undefined = not staged.
  */
 export function buildMeta(oldMeta, { offsetMs, stagedDownbeat }) {
-  const raw = Number(offsetMs);
-  const off = Number.isFinite(raw) ? raw : 0;
+  const blank = offsetMs == null || (typeof offsetMs === 'string' && offsetMs.trim() === '');
+  const off = blank ? NaN : Number(offsetMs);
+  if (!Number.isFinite(off)) throw new Error('ずれ補正には数値を入れてください');
   const delta = (off - (oldMeta?.audio_offset_ms ?? 0)) / 1000;
   const base = stagedDownbeat !== undefined ? stagedDownbeat : (oldMeta?.downbeat_time ?? null);
   return { ...oldMeta, audio_offset_ms: off, downbeat_time: base == null ? null : base + delta };

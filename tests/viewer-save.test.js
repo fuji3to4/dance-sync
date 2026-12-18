@@ -6,8 +6,11 @@ import { recompute } from '../src/core/recompute.js';
 import { DEFAULTS } from '../src/core/config.js';
 import { buildMeta, saveRecompute } from '../src/ui/viewer-save.js';
 
-test('buildMeta: blank/NaN offset is 0; downbeat shifts by offset delta', () => {
-  assert.equal(buildMeta({ audio_offset_ms: 20 }, { offsetMs: '' }).audio_offset_ms, 0);
+test('buildMeta: blank/non-numeric offset is rejected; downbeat shifts by offset delta', () => {
+  for (const bad of ['', '  ', 'abc', null, undefined, NaN]) {
+    assert.throws(() => buildMeta({ audio_offset_ms: 20 }, { offsetMs: bad }), /数値/);
+  }
+  assert.equal(buildMeta({ audio_offset_ms: 20 }, { offsetMs: '0' }).audio_offset_ms, 0);
   const m = buildMeta({ audio_offset_ms: 0, downbeat_time: 1 }, { offsetMs: 50 });
   assert.equal(m.audio_offset_ms, 50);
   assert.ok(Math.abs(m.downbeat_time - 1.05) < 1e-9);

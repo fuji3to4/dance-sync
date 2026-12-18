@@ -62,7 +62,7 @@ async function analyzeAudioTrack({ file, musicFile, media, essentia, cfg }) {
     alignR = Number.isFinite(a.r) ? a.r : null;
   }
   return { source: 'file', ...shifted(analyzeAudio(essentia, musicMono, cfg), offset),
-    alignOffset: alignOff, alignR, containerOffset: videoMono ? containerOffset : 0 };
+    alignOffset: alignOff, alignR, containerOffset: alignOff !== null ? containerOffset : 0 }; // 0 unless it was actually applied
 }
 
 // Hidden but attached <video>: detached or display:none elements may not fire requestVideoFrameCallback.
