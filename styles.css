@@ -41,3 +41,5 @@ main { padding: 12px; }
 .saved-list th, .saved-list td { border-bottom: 1px solid #ddd; padding: 3px 8px; text-align: left; }
 .saved-list td:last-child { white-space: nowrap; }
 .saved-list button { margin-right: 4px; }
+
+[hidden] { display: none !important; }

@@ -21,7 +21,7 @@ const TEMPLATE = `
     <span id="viewer-status"></span>
   </div>
   <div class="bar"><label>動画 <input type="file" id="viewer-video-input" accept="video/*"></label>
-    <small>動画を選んでから「開く」を押すと再生できます（動画はブラウザ内には保存されません）</small></div>
+    <small>先に動画を選んでから、下の一覧の「開く」を押すと、動画と一緒に再生できます（動画そのものはブラウザ内に保存されません）</small></div>
   <div id="viewer-folder-ui" class="bar" hidden>
     <select id="viewer-folder-select"></select>
     <button type="button" id="viewer-open-go">開く</button>
