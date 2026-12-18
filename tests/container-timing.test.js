@@ -25,7 +25,10 @@ test('presentationStart: media_time trims, leading empty edits delay', () => {
 test('audioContainerOffset = audio start - video start (video t=0 = first presented frame)', () => {
   const video = { track: track(90000, [{ segment_duration: 10000, media_time: 7500 }]), firstCts: 7500 };
   const audio = { track: track(48000, [{ segment_duration: 10000, media_time: 1024 }]), firstCts: 0 };
-  near(audioContainerOffset(video, audio), -1024 / 48000);
+  // decoder already trims the AAC priming: no empty edit -> no audio delay
+  near(audioContainerOffset(video, audio), 0);
+  const audioDelayed = { track: track(48000, [{ segment_duration: 500, media_time: -1 }, { segment_duration: 9000, media_time: 1024 }]), firstCts: 0 };
+  near(audioContainerOffset(video, audioDelayed), 0.5);
   const delayedVideo = { track: track(90000, [{ segment_duration: 200, media_time: -1 }, { segment_duration: 9800, media_time: 0 }]), firstCts: 0 };
   near(audioContainerOffset(delayedVideo, { track: track(48000, undefined), firstCts: 0 }), -0.2);
   assert.equal(audioContainerOffset(video, null), 0);
