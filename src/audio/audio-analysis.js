@@ -83,14 +83,19 @@ export function analyzeAudio(essentia, mono44k, cfg = DEFAULTS) {
   if (mono44k.length >= MIN_SECONDS * SR) {
     const vec = essentia.arrayToVector(mono44k);
     try {
-      const r = essentia.RhythmExtractor2013(vec, 208, 'multifeature', 40);
+      // 'degara', not 'multifeature': multifeature is not reproducible (ticks, bpm and confidence
+      // differ between runs on identical input; no seed is exposed), and results must be byte-identical.
+      const r = essentia.RhythmExtractor2013(vec, 208, 'degara', 40);
       const ticks = Array.from(essentia.vectorToArray(r.ticks));
       r.ticks.delete(); r.estimates.delete(); r.bpmIntervals.delete();
       if (ticks.length >= MIN_TICKS) {
-        // r.bpm from RhythmExtractor2013 is not reproducible run to run (occasional ~1.6% histogram-bin
-        // outliers); the tick positions are, so derive tempo from the median beat interval.
-        bpm = 60 / median(ticks.slice(1).map((b, i) => b - ticks[i]));
-        beats = ticks; beatConfidence = r.confidence;
+        const iv = ticks.slice(1).map((b, i) => b - ticks[i]);
+        const med = median(iv);
+        bpm = 60 / med;
+        beats = ticks;
+        // degara reports confidence 0; use beat regularity (1 - mean abs deviation / median interval).
+        const mad = iv.reduce((acc, v) => acc + Math.abs(v - med), 0) / iv.length;
+        beatConfidence = Math.max(0, 1 - mad / med);
       }
       const k = essentia.KeyExtractor(vec);
       key = k.key; scale = k.scale; keyStrength = k.strength;

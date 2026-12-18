@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzeAudio, onsetEnvelope } from '../src/audio/audio-analysis.js';
-import { getEssentia } from './helpers/essentia-node.js';
+import { getEssentia, newEssentia } from './helpers/essentia-node.js';
 import { clickTrack, seededRandom } from './helpers/synth.js';
 import { median } from '../src/core/signal.js';
 
@@ -58,4 +58,13 @@ test('onsetEnvelope at 30 Hz matches the frame onset column', () => {
   const r = analyzeAudio(essentia, sig);
   assert.equal(env.length, r.frames.onset.length);
   assert.ok(Math.abs(env[20] - r.frames.onset[20]) < 1e-6 * (1 + Math.abs(env[20])));
+});
+
+test('analyzeAudio is exactly reproducible (same and fresh essentia instance)', () => {
+  const sig = clickTrack({ bpm: 120, seconds: 30 });
+  const a = analyzeAudio(essentia, sig);
+  const b = analyzeAudio(essentia, sig);
+  const c = analyzeAudio(newEssentia(), sig);
+  assert.deepStrictEqual(b, a);
+  assert.deepStrictEqual(c, a);
 });
