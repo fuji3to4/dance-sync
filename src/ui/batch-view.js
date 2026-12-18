@@ -5,6 +5,7 @@ import { DirSink, ZipSink } from '../io/sinks.js';
 import { writeResult, hasResult, rebuildIndex } from '../io/results.js';
 import { sanitizeName, uniqueName } from '../core/naming.js';
 import { DEFAULTS } from '../core/config.js';
+import { findPreviousResult } from './skip-match.js';
 import { createRow } from './batch-row.js';
 
 const log = (...a) => console.log('[batch]', ...a);
@@ -128,26 +129,50 @@ export function mountBatchView(root, { onResult = () => {} } = {}) {
     const { signal } = controller;
     $('batch-start').disabled = true;
     $('batch-stop').disabled = false;
+    try {
+      await runQueue(queue, signal);
+    } catch (e) {
+      console.error('[batch] fatal', e);
+      $('batch-overall').textContent = `エラー: ${e && e.message ? e.message : e}`;
+    } finally {
+      controller = null;
+      $('batch-start').disabled = false;
+      $('batch-stop').disabled = true;
+      log('finished');
+    }
+  }
+
+  async function runQueue(queue, signal) {
     const settings = {
       ...DEFAULTS, mode: $('set-mode').value, model: $('set-model').value, delegate: $('set-delegate').value,
     };
     const skip = $('set-skip').checked;
-    const alloc = makeAllocator(sink instanceof DirSink ? await sink.listDirs() : []);
+    const preDirs = sink instanceof DirSink ? await sink.listDirs() : [];
+    const alloc = makeAllocator(preDirs);
+    const readMeta = async (f) => {
+      const t = await sink.readText(`${f}/meta.json`);
+      try { return t === null ? null : JSON.parse(t); } catch { return null; }
+    };
     let essentia = null;
     let n = 0;
     for (const row of queue) {
       if (signal.aborted) break;
       n++;
       $('batch-overall').textContent = `${n}/${queue.length}`;
+      let written = null;
       try {
         const base = sanitizeName(row.file.name);
-        const existing = alloc.existing(base);
-        if (skip && existing !== null && await hasResult(sink, existing)) {
-          row.setStatus('スキップ', 'skipped'); row.done = true; log('skip', existing); continue;
+        if (skip) {
+          const prev = await findPreviousResult(preDirs, base, row.file, readMeta);
+          if (prev !== null && await hasResult(sink, prev)) {
+            row.setStatus('スキップ', 'skipped'); row.clearProgress(); log('skip', prev); continue;
+          }
         }
         row.setStatus('処理中', 'running');
         essentia ??= await loadEssentia();
-        const meta = row.getMeta();
+        const meta = {
+          ...row.getMeta(), source_file_name: row.file.name, source_file_size: row.file.size,
+        };
         log('start', row.file.name, meta);
         const out = await analyzeVideo({
           file: row.file, musicFile: row.getMusicFile(), meta, settings, essentia, signal,
@@ -155,25 +180,31 @@ export function mountBatchView(root, { onResult = () => {} } = {}) {
         });
         const folder = alloc.create(base);
         await writeResult(sink, folder, { ...out, meta });
-        if (sink instanceof ZipSink) await sink.flush(`${folder}.zip`);
-        else await rebuildIndex(sink);
-        row.setStatus('完了', 'done'); row.done = true; row.clearProgress();
-        const payload = { ...out, sink, folder, file: row.file };
-        lastResults.push({ folder, payload });
-        log('done', folder);
-        onResult(folder, payload);
+        written = { folder, payload: { ...out, sink, folder, file: row.file } };
       } catch (e) {
+        row.clearProgress();
         if (e && e.name === 'AbortError') { row.setStatus('中止', 'aborted'); log('aborted', row.file.name); break; }
         console.error('[batch] error', row.file.name, e);
         row.setStatus(`エラー: ${e && e.message ? e.message : e}`, 'error');
         row.done = true;
+        continue;
       }
+      row.done = true;
+      row.clearProgress();
+      let note = '';
+      try {
+        if (sink instanceof ZipSink) await sink.flush(`${written.folder}.zip`);
+        else await rebuildIndex(sink);
+      } catch (e) {
+        console.error('[batch] post-write', e);
+        note = `（一覧の更新に失敗: ${e && e.message ? e.message : e}）`;
+      }
+      row.setStatus(`完了${note}`, 'done');
+      if (DEBUG_OPFS) lastResults.push({ folder: written.folder, payload: written.payload });
+      log('done', written.folder);
+      try { onResult(written.folder, written.payload); } catch (e) { console.error('[batch] onResult', e); }
     }
-    controller = null;
-    $('batch-start').disabled = false;
-    $('batch-stop').disabled = true;
     $('batch-overall').textContent += ' 終了';
-    log('finished');
   }
   $('batch-start').addEventListener('click', run);
   $('batch-stop').addEventListener('click', () => controller?.abort());
