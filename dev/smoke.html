@@ -49,7 +49,8 @@
 import { DEFAULTS } from '/src/core/config.js';
 import { loadEssentia } from '/src/audio/essentia-loader.js';
 import { analyzeVideo } from '/src/pipeline/analyze-video.js';
-import { exactFrames } from '/src/video/frame-source.js';
+import { exactFrames, demuxMp4 } from '/src/video/frame-source.js';
+import { decodeToMono44k } from '/src/audio/audio-decode.js';
 import { writeResult } from '/src/io/results.js';
 import { MemorySink } from '/src/io/sinks.js';
 import { PoseLandmarker } from '@mediapipe/tasks-vision';
@@ -128,6 +129,7 @@ async function runTwice(file) {
     frames_processed: [a.out.landmarks.length, b.out.landmarks.length],
     seconds: [a.secs, b.secs].map((x) => +x.toFixed(1)),
     video: a.out.videoInfo,
+    audio_timing: await audioTiming(file),
     bpm: s.audio.bpm,
     low_conf_ratio: s.dance.low_conf_ratio,
     summary: s,
@@ -136,6 +138,25 @@ async function runTwice(file) {
 
   await drawOverlay(file, a.out);
   $('run').disabled = false;
+}
+
+// Diagnostic for the container-offset assumption: decodeAudioData output length vs. the audio
+// track's full media duration (no priming trim) and its edit-list duration (trimmed).
+async function audioTiming(file) {
+  const buf = await file.arrayBuffer();
+  const dm = demuxMp4(buf);
+  if (!dm.hasAudio) return { has_audio: false };
+  const decoded = (await decodeToMono44k(buf)).length / 44100;
+  const t = dm.audioTrack;
+  const edits = (t.edits ?? []).filter((e) => e.media_time !== -1);
+  return {
+    has_audio: true,
+    container_offset_s: dm.audioContainerOffset,
+    decoded_s: decoded,
+    track_media_s: t.samples_duration / t.timescale,
+    track_edited_s: edits.length ? edits.reduce((acc, e) => acc + e.segment_duration, 0) / t.movie_timescale : null,
+    audio_edits: t.edits ?? null,
+  };
 }
 
 // Draw the first detected frame (normally frame 0) with its target skeleton.

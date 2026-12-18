@@ -155,3 +155,10 @@ test('deterministic and align_warning', () => {
   assert.equal(a.summary.audio.align_warning, true);
   assert.equal(a.summary.audio.beat_regularity, 0.8);
 });
+
+test('summary.audio.container_offset_s from audio.containerOffset (null when absent)', () => {
+  const inp = build({ beats: beatsEvery(0.5) });
+  assert.equal(recompute(inp).summary.audio.container_offset_s, null);
+  inp.audio.containerOffset = -0.021;
+  assert.equal(recompute(inp).summary.audio.container_offset_s, -0.021);
+});

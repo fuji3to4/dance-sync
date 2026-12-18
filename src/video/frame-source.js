@@ -4,6 +4,7 @@
 // No browser APIs run at import time; demuxMp4/probeVideo also run in Node (for checks).
 import { createFile, MP4BoxBuffer, DataStream, Endianness } from 'mp4box';
 import { rotationFromMatrix, uprightSize, rotationTransform } from './rotation.js';
+import { audioContainerOffset } from './container-timing.js';
 
 export class UnsupportedVideoError extends Error {
   constructor(detail) {
@@ -33,7 +34,9 @@ function codecDescription(trak) {
  * Parse an mp4/mov buffer and pick the first video track.
  * @param {ArrayBuffer} buffer whole file
  * @returns {{info: {width:number,height:number,duration:number,codec:string,rotation:0|90|180|270}, track: object, samples: object[],
- *   description: Uint8Array|undefined, codedWidth: number, codedHeight: number, minCts: number}}
+ *   description: Uint8Array|undefined, codedWidth: number, codedHeight: number, minCts: number,
+ *   hasAudio: boolean, audioTrack: object|null, audioContainerOffset: number}}
+ *   audioContainerOffset: seconds to add to times measured from the first audio sample to get video time.
  */
 export function demuxMp4(buffer) {
   const file = createFile();
@@ -53,6 +56,11 @@ export function demuxMp4(buffer) {
   const samples = trak.samples ?? [];
   if (!samples.length) throw new UnsupportedVideoError('video track has no samples');
 
+  const minCtsOf = (ss) => ss.reduce((m, x) => Math.min(m, x.cts), Infinity);
+  const audioTrack = movie.audioTracks[0] ?? null;
+  const audioSamples = audioTrack ? file.getTrackById(audioTrack.id).samples ?? [] : [];
+  const hasAudio = audioSamples.length > 0;
+
   let minCts = Infinity, maxEnd = -Infinity;
   for (const s of samples) {
     minCts = Math.min(minCts, s.cts);
@@ -68,12 +76,50 @@ export function demuxMp4(buffer) {
   return {
     info: { width, height, duration: (maxEnd - minCts) / track.timescale, codec: track.codec, rotation },
     track, samples, description: codecDescription(trak), codedWidth, codedHeight, minCts,
+    hasAudio,
+    audioTrack: hasAudio ? audioTrack : null,
+    audioContainerOffset: audioContainerOffset(
+      { track, firstCts: minCts },
+      hasAudio ? { track: audioTrack, firstCts: minCtsOf(audioSamples) } : null,
+    ),
   };
+}
+
+function decoderConfig(dm) {
+  return {
+    codec: dm.track.codec,
+    codedWidth: dm.codedWidth,
+    codedHeight: dm.codedHeight,
+    ...(dm.description ? { description: dm.description } : {}),
+  };
+}
+
+// Throws UnsupportedVideoError unless WebCodecs can decode the track.
+async function assertDecodable(dm) {
+  let support;
+  try {
+    support = await VideoDecoder.isConfigSupported(decoderConfig(dm));
+  } catch (e) {
+    throw new UnsupportedVideoError(String(e?.message ?? e));
+  }
+  if (!support.supported) throw new UnsupportedVideoError(`codec ${dm.track.codec} not supported`);
+}
+
+/**
+ * Demux and (in a browser) check that the video track is decodable, so unsupported files fail
+ * before audio analysis and model loading.
+ * @param {Blob} file
+ * @returns {Promise<{info, hasAudio:boolean, audioContainerOffset:number}>}
+ */
+export async function probeMedia(file) {
+  const dm = demuxMp4(await file.arrayBuffer());
+  if (typeof VideoDecoder !== 'undefined') await assertDecodable(dm);
+  return { info: dm.info, hasAudio: dm.hasAudio, audioContainerOffset: dm.audioContainerOffset };
 }
 
 /** @param {Blob} file @returns {Promise<{width,height,duration,codec,rotation}>} */
 export async function probeVideo(file) {
-  return demuxMp4(await file.arrayBuffer()).info;
+  return (await probeMedia(file)).info;
 }
 
 /**
@@ -87,19 +133,7 @@ export async function* exactFrames(file, info) {
   const buffer = await file.arrayBuffer();
   const dm = demuxMp4(buffer);
   const { track, samples, minCts } = dm;
-  const config = {
-    codec: track.codec,
-    codedWidth: dm.codedWidth,
-    codedHeight: dm.codedHeight,
-    ...(dm.description ? { description: dm.description } : {}),
-  };
-  let support;
-  try {
-    support = await VideoDecoder.isConfigSupported(config);
-  } catch (e) {
-    throw new UnsupportedVideoError(String(e?.message ?? e));
-  }
-  if (!support.supported) throw new UnsupportedVideoError(`codec ${track.codec} not supported`);
+  await assertDecodable(dm);
 
   const ts = track.timescale;
   const toUs = (cts) => Math.round((cts * 1e6) / ts);
@@ -117,10 +151,15 @@ export async function* exactFrames(file, info) {
   const nextEvent = () => new Promise((r) => { wake = r; });
   const decoder = new VideoDecoder({
     output: (frame) => { outQ.push(frame); notify(); },
-    error: (e) => { err = e; notify(); },
+    error: (e) => { err = new UnsupportedVideoError(String(e?.message ?? e)); notify(); },
   });
   decoder.addEventListener('dequeue', notify);
-  decoder.configure(config);
+  try {
+    decoder.configure(decoderConfig(dm));
+  } catch (e) {
+    decoder.close();
+    throw new UnsupportedVideoError(String(e?.message ?? e));
+  }
 
   let next = 0, flushing = false, lastUs = -Infinity;
   try {
@@ -138,7 +177,7 @@ export async function* exactFrames(file, info) {
       }
       if (next === samples.length && !flushing) {
         flushing = true;
-        decoder.flush().then(() => { flushed = true; notify(); }, (e) => { err = err ?? e; notify(); });
+        decoder.flush().then(() => { flushed = true; notify(); }, (e) => { err = err ?? new UnsupportedVideoError(String(e?.message ?? e)); notify(); });
       }
       if (outQ.length) {
         const frame = outQ.shift();
